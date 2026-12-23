@@ -11,5 +11,6 @@
   ],
   "settings-schema": "org.gnome.shell.extensions.flipper-login",
   "url": "https://github.com/Grouvya/FlipperLogin",
+  "version": 1,
   "version-name": "1.1.0"
 }

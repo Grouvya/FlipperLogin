@@ -13,9 +13,22 @@ echo "Installing GNOME Shell extension to ${DEST_DIR}..."
 rm -rf "${DEST_DIR}"
 mkdir -p "${DEST_DIR}"
 cp -r "${SRC_DIR}/." "${DEST_DIR}/"
+find "${DEST_DIR}" -type d -exec chmod 755 {} +
+find "${DEST_DIR}" -type f -exec chmod 644 {} +
 
 if command -v gnome-extensions >/dev/null 2>&1; then
     gnome-extensions enable "${UUID}" 2>/dev/null || true
+fi
+
+# Pre-enable in GSettings so GNOME Shell activates it immediately after Wayland re-login
+if command -v gsettings >/dev/null 2>&1; then
+    CURRENT="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || echo "[]")"
+    if [[ "${CURRENT}" != *"'${UUID}'"* ]]; then
+        UPDATED="$(python3 -c "import ast, sys; xs = ast.literal_eval(sys.argv[1]); xs.append(sys.argv[2]); print(xs)" "${CURRENT}" "${UUID}" 2>/dev/null || true)"
+        if [ -n "${UPDATED}" ]; then
+            gsettings set org.gnome.shell enabled-extensions "${UPDATED}" 2>/dev/null || true
+        fi
+    fi
 fi
 
 echo ""
