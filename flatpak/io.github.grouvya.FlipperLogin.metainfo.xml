@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.grouvya.FlipperLogin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Flipper Login</name>
+  <summary>Unlock Ubuntu with your Flipper Zero instead of a password</summary>
+
+  <developer id="io.github.grouvya">
+    <name>Grouvya</name>
+  </developer>
+
+  <description>
+    <p>
+      Flipper Login is a native GTK4 and Libadwaita desktop application that lets you
+      unlock Ubuntu by pressing OK on your Flipper Zero's built-in FIDO U2F app instead
+      of typing your password.
+    </p>
+    <p>Key features:</p>
+    <ul>
+      <li>Standalone Flipper-Only mode that prompts you to plug in your named Flipper Zero instead of falling back to password</li>
+      <li>Optional Lock Screen on Unplug (debounced 2.5s so switching to U2F mode never false-locks)</li>
+      <li>Optional Password Fallback and Two-Factor (2FA) modes</li>
+      <li>Live USB and FIDO U2F HID detection with stock Flipper Zero firmware</li>
+      <li>Support for Desktop Login and Lock Screen (GDM), sudo, Polkit, and TTY</li>
+      <li>Built-in live cryptographic PAM verification and automatic PAM backups</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.grouvya.FlipperLogin.desktop</launchable>
+
+  <url type="homepage">https://github.com/Grouvya/FlipperLogin</url>
+  <url type="bugtracker">https://github.com/Grouvya/FlipperLogin/issues</url>
+  <url type="vcs-browser">https://github.com/Grouvya/FlipperLogin</url>
+  <url type="donation">https://revolut.me/grouvya</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#ff8200</color>
+    <color type="primary" scheme_preference="dark">#c45b00</color>
+  </branding>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Main window in Dark Mode with Flipper Zero ready in U2F mode and Standalone login enabled</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/FlipperLogin/main/screenshots/01-main-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Main window in Light Mode guiding you to open Apps → USB → U2F on your Flipper Zero</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/FlipperLogin/main/screenshots/02-main-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Guided Flipper Zero U2F key registration wizard</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/FlipperLogin/main/screenshots/03-register-dialog.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Live cryptographic PAM authentication test dialog</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/FlipperLogin/main/screenshots/04-test-auth-dialog.png</image>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="1.1.0" date="2026-12-23">
+      <description>
+        <p>Added Standalone Flipper-Only mode (no password fallback), named Flipper Zero unplug prompt, and optional Lock Screen on Unplug.</p>
+      </description>
+    </release>
+    <release version="1.0.1" date="2026-12-23">
+      <description>
+        <p>Fixed application menu and desktop shortcut icons across .deb, Snap, and local installations.</p>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-12-23">
+      <description>
+        <p>Initial release with live Flipper Zero USB/U2F detection, PAM configuration, live PAM testing, and automatic backups.</p>
+      </description>
+    </release>
+  </releases>
+
+  <content_rating type="oars-1.1" />
+</component>

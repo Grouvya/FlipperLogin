@@ -41,7 +41,7 @@ Terminal=false
 Type=Application
 Categories=Settings;Security;
 Keywords=flipper;zero;u2f;fido;login;pam;passwordless;security;
-StartupWMClass=io.github.flipperlogin.App
+StartupWMClass=io.github.grouvya.FlipperLogin
 EOF
 chmod 644 "${APP_DIR}/flipper-login.desktop"
 

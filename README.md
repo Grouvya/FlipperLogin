@@ -108,7 +108,12 @@ sudo apt install ./flipper-login_1.1.0_all.deb
 # Build .snap package
 snapcraft pack
 sudo snap install --dangerous ./flipper-login_1.1.0_amd64.snap
+
+# Build Flatpak locally (manifest & AppStream metainfo in flatpak/)
+flatpak-builder --user --install --force-clean build-dir flatpak/io.github.grouvya.FlipperLogin.yml
 ```
+
+> **Note on Flatpak:** Because Flipper Login configures host `/etc/pam.d` and `/etc/udev/rules.d` via `pkexec`, the native Ubuntu `.deb` package is strongly recommended over Flatpak or Snap.
 
 ---
 

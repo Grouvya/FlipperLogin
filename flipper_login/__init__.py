@@ -1,8 +1,10 @@
 """Flipper Login — Standalone & Passwordless Ubuntu authentication using Flipper Zero U2F + PAM."""
 
+import os
+
 __version__ = "1.1.0"
 
-APP_ID = "io.github.flipperlogin.App"
+APP_ID = os.environ.get("FLATPAK_ID", "io.github.grouvya.FlipperLogin")
 APP_NAME = "Flipper Login"
 
 # System paths managed by the privileged helper

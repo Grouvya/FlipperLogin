@@ -1,0 +1,39 @@
+id: io.github.grouvya.FlipperLogin
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+command: flipper-login
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=all
+  # Required for host pkexec/PAM configuration via flatpak-spawn --host.
+  # Note: Flathub requires manual reviewer approval for org.freedesktop.Flatpak.
+  - --talk-name=org.freedesktop.Flatpak
+
+modules:
+  - name: flipper-login
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 flipper_login.py /app/lib/flipper-login/flipper_login.py
+      - install -d /app/lib/flipper-login/flipper_login
+      - install -Dm644 flipper_login/*.py /app/lib/flipper-login/flipper_login/
+      - chmod 755 /app/lib/flipper-login/flipper_login/helper.py /app/lib/flipper-login/flipper_login/unplug_lock.py
+      - install -Dm644 assets/flipper-login.svg /app/lib/flipper-login/assets/flipper-login.svg
+      - install -Dm644 flatpak/io.github.grouvya.FlipperLogin.desktop /app/share/applications/io.github.grouvya.FlipperLogin.desktop
+      - install -Dm644 flatpak/io.github.grouvya.FlipperLogin.metainfo.xml /app/share/metainfo/io.github.grouvya.FlipperLogin.metainfo.xml
+      - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/io.github.grouvya.FlipperLogin.png
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/io.github.grouvya.FlipperLogin.svg
+      - |
+        cat <<'EOF' > /app/bin/flipper-login
+        #!/bin/sh
+        exec python3 /app/lib/flipper-login/flipper_login.py "$@"
+        EOF
+      - chmod 755 /app/bin/flipper-login
+    sources:
+      - type: git
+        url: https://github.com/Grouvya/FlipperLogin.git
+        tag: v1.1.0
+        commit: 9641c6de8f3c2c9152127322a6cd90b1dcc5ac6e
