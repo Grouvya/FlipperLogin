@@ -102,7 +102,7 @@ def _enable_in_gsettings() -> bool:
 
 def get_extension_status() -> ExtensionStatus:
     gnome = is_gnome_available()
-    in_snap = bool(os.environ.get("SNAP"))
+    in_snap = os.environ.get("SNAP_NAME") == "flipper-login"
     bundled = find_bundled_extension_dir()
 
     installed_scope: Optional[str] = None

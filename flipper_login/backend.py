@@ -127,7 +127,7 @@ class FlipperLoginBackend:
         )
 
     def _run_helper(self, helper_args: List[str], timeout: int = 120) -> dict:
-        if os.environ.get("SNAP") and shutil.which("pkexec") is None:
+        if os.environ.get("SNAP_NAME") == "flipper-login" and shutil.which("pkexec") is None:
             raise RuntimeError(
                 "Snap strict confinement cannot run pkexec to modify /etc/pam.d directly. "
                 "Install the native .deb package from GitHub Releases for one-click PAM configuration, "
