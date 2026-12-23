@@ -49,6 +49,7 @@ class FlipperIndicator extends PanelMenu.Button {
         this._settingsChangedIds = [];
         this._fileMonitor = null;
         this._fileMonitorId = 0;
+        this._sysMonitors = [];
         this._syncingSettings = false;
         this._busy = false;
         this._updatingMenu = false;
@@ -91,10 +92,11 @@ class FlipperIndicator extends PanelMenu.Button {
         this._panelBox.add_child(this._panelLabel);
         this.add_child(this._panelBox);
 
-        this._syncFromSharedJson();
+        this._syncToSharedJson();
         this._buildMenu();
         this._connectSettings();
         this._watchSharedSettings();
+        this._watchSystemFiles();
 
         this._menuOpenId = this.menu.connect('open-state-changed', (_menu, isOpen) => {
             if (isOpen) {
@@ -187,6 +189,30 @@ class FlipperIndicator extends PanelMenu.Button {
             );
         } catch {
             this._fileMonitor = null;
+        }
+    }
+
+    _watchSystemFiles() {
+        const dirs = ['/etc/flipper-login', '/etc/pam.d', '/etc/udev/rules.d'];
+        for (const dirPath of dirs) {
+            if (!GLib.file_test(dirPath, GLib.FileTest.IS_DIR))
+                continue;
+            try {
+                const mon = Gio.File.new_for_path(dirPath).monitor_directory(
+                    Gio.FileMonitorFlags.NONE,
+                    null,
+                );
+                const id = mon.connect('changed', (_m, _f, _other, eventType) => {
+                    if (eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT ||
+                        eventType === Gio.FileMonitorEvent.CREATED ||
+                        eventType === Gio.FileMonitorEvent.DELETED ||
+                        eventType === Gio.FileMonitorEvent.MOVED_IN)
+                        this._refresh(false);
+                });
+                this._sysMonitors.push({mon, id});
+            } catch {
+                // Ignore if directory cannot be monitored
+            }
         }
     }
 
@@ -902,6 +928,11 @@ class FlipperIndicator extends PanelMenu.Button {
             this._fileMonitorId = 0;
             this._fileMonitor = null;
         }
+        for (const entry of this._sysMonitors) {
+            entry.mon.disconnect(entry.id);
+            entry.mon.cancel();
+        }
+        this._sysMonitors = [];
         if (this._menuOpenId) {
             this.menu.disconnect(this._menuOpenId);
             this._menuOpenId = 0;

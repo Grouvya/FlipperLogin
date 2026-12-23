@@ -60,6 +60,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.2" date="2026-12-23">
+      <description>
+        <p>Upgraded App and GNOME Extension synchronization to live D-Bus GSettings plus directory FileMonitors on /etc/flipper-login, /etc/pam.d, and /etc/udev/rules.d so every preference and PAM change syncs instantaneously in both directions.</p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-23">
       <description>
         <p>Fixed GNOME extension hidraw sysfs resolution, prevented 1s poll flicker in Keys submenu, guarded GioUnix import for GNOME 46-48, synced prefs window on open, and added automatic GNOME Shell detection and extension installation in the .deb installer (plus bundled extension in Snap).</p>

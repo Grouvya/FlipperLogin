@@ -31,6 +31,8 @@ from .usb_monitor import DeviceMode, FlipperStatus
 from .user_settings import (
     UserSettings,
     load_user_settings,
+    open_extension_gsettings,
+    read_gsettings,
     save_user_settings,
     settings_mtime_ns,
 )
@@ -62,7 +64,10 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         self._pending_lock_on_unplug: bool = False
         self._service_rows: Dict[str, Adw.SwitchRow] = {}
         self._key_rows: list[Gtk.Widget] = []
-        self._user_settings: UserSettings = load_user_settings()
+        self._gsettings = open_extension_gsettings()
+        self._gsettings_handler_id: int = 0
+        self._sys_monitors: list[Gio.FileMonitor] = []
+        self._user_settings: UserSettings = load_user_settings(gsettings=self._gsettings)
         self._last_settings_mtime: int = settings_mtime_ns()
         self._last_sys_signature: Optional[tuple] = None
         self._poll_id: int = 0
@@ -71,6 +76,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         self._apply_theme_choice(self._user_settings.theme, persist=False)
         self._render_user_settings()
         self._refresh_full()
+        self._connect_live_monitors()
         self._restart_poll_timer()
         self.connect("close-request", self._on_close)
 
@@ -78,6 +84,12 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         if self._poll_id:
             GLib.source_remove(self._poll_id)
             self._poll_id = 0
+        if self._gsettings is not None and self._gsettings_handler_id:
+            self._gsettings.disconnect(self._gsettings_handler_id)
+            self._gsettings_handler_id = 0
+        for mon in self._sys_monitors:
+            mon.cancel()
+        self._sys_monitors.clear()
         return False
 
     # ── UI Construction ────────────────────────────────────────────────────
@@ -378,10 +390,10 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         )
         self._services_group.add(self._prompt_preview_row)
 
-        # Auto-lock on Flipper unplug toggle
+        # Auto-lock on Flipper unplug toggle (System udev rule)
         self._unplug_lock_row = Adw.SwitchRow(
-            title="Lock Screen on Unplug",
-            subtitle="Automatically locks Ubuntu 4.5s after unplugging your Flipper Zero.",
+            title="Lock on Unplug (System udev)",
+            subtitle="Automatically locks Ubuntu 4.5s after unplugging your Flipper Zero (works system-wide).",
             use_markup=False,
         )
         self._unplug_lock_row.connect("notify::active", self._on_unplug_lock_toggled)
@@ -541,6 +553,68 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
     # ── State Sync & Live USB Polling ──────────────────────────────────────
 
+    def _connect_live_monitors(self) -> None:
+        # 1. Instant <1ms D-Bus GSettings sync from GNOME Extension / Extension Prefs
+        if self._gsettings is not None:
+            self._gsettings_handler_id = self._gsettings.connect(
+                "changed", self._on_gsettings_changed
+            )
+
+        # 2. Live filesystem monitors for PAM, Flipper keys, and udev unplug-lock edits
+        for watch_dir in ("/etc/flipper-login", "/etc/pam.d", "/etc/udev/rules.d"):
+            p = Path(watch_dir)
+            if not p.is_dir():
+                continue
+            try:
+                mon = Gio.File.new_for_path(watch_dir).monitor_directory(
+                    Gio.FileMonitorFlags.NONE, None
+                )
+                mon.connect("changed", self._on_system_files_changed)
+                self._sys_monitors.append(mon)
+            except Exception:
+                pass
+
+    def _on_gsettings_changed(self, gsettings, _key: str) -> None:
+        if self._updating_ui:
+            return
+        old_poll = self._user_settings.poll_interval
+        self._user_settings = read_gsettings(gsettings)
+        # Mirror to JSON without re-writing GSettings
+        save_user_settings(self._user_settings, sync_gsettings=False)
+        self._last_settings_mtime = settings_mtime_ns()
+        self._apply_theme_choice(self._user_settings.theme, persist=False)
+        self._render_user_settings()
+        if self._user_settings.poll_interval != old_poll:
+            self._restart_poll_timer()
+
+    def _on_system_files_changed(self, _mon, _file, _other, event_type) -> None:
+        if event_type not in (
+            Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+            Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.DELETED,
+            Gio.FileMonitorEvent.MOVED_IN,
+        ):
+            return
+        if self._busy or self._has_pending_changes():
+            return
+        GLib.idle_add(self._sync_system_state_if_changed)
+
+    def _sync_system_state_if_changed(self) -> bool:
+        if self._busy or self._has_pending_changes():
+            return False
+        latest = self._backend.get_snapshot()
+        sig = self._compute_sys_signature(latest)
+        if sig != self._last_sys_signature:
+            self._snapshot = latest
+            self._last_sys_signature = sig
+            self._pending_mode = latest.active_mode
+            self._pending_lock_on_unplug = latest.lock_on_unplug
+            self._pending_services = {
+                sid: st.enabled for sid, st in latest.services.items()
+            }
+            self._render_all(latest)
+        return False
+
     def _restart_poll_timer(self) -> None:
         if self._poll_id:
             GLib.source_remove(self._poll_id)
@@ -630,23 +704,34 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
                 notify_on_change=self._ext_notify_row.get_active(),
                 session_unplug_lock=self._ext_session_lock_row.get_active(),
                 poll_interval=int(round(self._ext_poll_row.get_value())),
-            )
+            ),
+            gsettings=self._gsettings,
         )
         self._last_settings_mtime = settings_mtime_ns()
         if self._user_settings.poll_interval != old_poll:
             self._restart_poll_timer()
 
     def _poll_usb_status(self) -> bool:
-        # 1. Pick up shared preference changes made from the GNOME Extension
-        current_mtime = settings_mtime_ns()
-        if current_mtime != self._last_settings_mtime:
-            self._last_settings_mtime = current_mtime
-            old_poll = self._user_settings.poll_interval
-            self._user_settings = load_user_settings(sync_gsettings=False)
-            self._apply_theme_choice(self._user_settings.theme, persist=False)
-            self._render_user_settings()
-            if self._user_settings.poll_interval != old_poll:
-                self._restart_poll_timer()
+        # 1. Pick up shared preference changes (GSettings primary, JSON fallback)
+        if self._gsettings is not None:
+            gs_latest = read_gsettings(self._gsettings)
+            if gs_latest != self._user_settings:
+                old_poll = self._user_settings.poll_interval
+                self._user_settings = gs_latest
+                self._apply_theme_choice(self._user_settings.theme, persist=False)
+                self._render_user_settings()
+                if self._user_settings.poll_interval != old_poll:
+                    self._restart_poll_timer()
+        else:
+            current_mtime = settings_mtime_ns()
+            if current_mtime != self._last_settings_mtime:
+                self._last_settings_mtime = current_mtime
+                old_poll = self._user_settings.poll_interval
+                self._user_settings = load_user_settings(sync_gsettings=False)
+                self._apply_theme_choice(self._user_settings.theme, persist=False)
+                self._render_user_settings()
+                if self._user_settings.poll_interval != old_poll:
+                    self._restart_poll_timer()
 
         # 2. Pick up USB status + external PAM/key edits made from the GNOME Extension
         if self._snapshot is not None:
@@ -1190,7 +1275,9 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             style_mgr.set_color_scheme(Adw.ColorScheme.DEFAULT)
         if persist:
             self._user_settings.theme = choice
-            self._user_settings = save_user_settings(self._user_settings)
+            self._user_settings = save_user_settings(
+                self._user_settings, gsettings=self._gsettings
+            )
             self._last_settings_mtime = settings_mtime_ns()
 
     def _on_theme_selected(self, _action: Gio.SimpleAction, param: GLib.Variant) -> None:

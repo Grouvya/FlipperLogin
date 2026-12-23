@@ -1,43 +1,18 @@
 // Libadwaita preferences window for Flipper Login GNOME Shell Extension (GNOME 46–50)
-// Synced bidirectionally with the Flipper Login desktop app (~/.config/flipper-login/settings.json).
+// Directly synced over D-Bus GSettings with both the top-bar extension and the GTK4 desktop app.
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import {loadSharedSettingsJson, saveSharedSettingsJson} from './detector.js';
+import {readSystemLoginState, saveSharedSettingsJson} from './detector.js';
 
 const THEMES = ['system', 'light', 'dark'];
 
 export default class FlipperLoginPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-
-        // Pull latest shared settings written by the GTK4 desktop app first
-        const shared = loadSharedSettingsJson();
-        if (shared) {
-            if (typeof shared.theme === 'string' && THEMES.includes(shared.theme) &&
-                settings.get_string('theme') !== shared.theme)
-                settings.set_string('theme', shared.theme);
-            if (typeof shared.show_status_label === 'boolean' &&
-                settings.get_boolean('show-status-label') !== shared.show_status_label)
-                settings.set_boolean('show-status-label', shared.show_status_label);
-            if (typeof shared.hide_when_disconnected === 'boolean' &&
-                settings.get_boolean('hide-when-disconnected') !== shared.hide_when_disconnected)
-                settings.set_boolean('hide-when-disconnected', shared.hide_when_disconnected);
-            if (typeof shared.notify_on_change === 'boolean' &&
-                settings.get_boolean('notify-on-change') !== shared.notify_on_change)
-                settings.set_boolean('notify-on-change', shared.notify_on_change);
-            if (typeof shared.session_unplug_lock === 'boolean' &&
-                settings.get_boolean('session-unplug-lock') !== shared.session_unplug_lock)
-                settings.set_boolean('session-unplug-lock', shared.session_unplug_lock);
-            if (typeof shared.poll_interval === 'number') {
-                const clamped = Math.max(1, Math.min(10, Math.round(shared.poll_interval)));
-                if (settings.get_int('poll-interval') !== clamped)
-                    settings.set_int('poll-interval', clamped);
-            }
-        }
 
         const syncJson = () => {
             saveSharedSettingsJson({
@@ -55,16 +30,44 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
             icon_name: 'security-high-symbolic',
         });
 
-        // Appearance group (synced with Desktop App)
+        // Live Ubuntu Login Status group (reflects system PAM + udev state synced with app)
+        const sys = readSystemLoginState();
+        const modeLabels = {
+            standalone: 'Flipper Only (Standalone — No Password Fallback)',
+            sufficient: 'Password Fallback (Flipper OR Password)',
+            required: 'Two-Factor (Password AND Flipper)',
+        };
+        const statusGroup = new Adw.PreferencesGroup({
+            title: 'Synced Ubuntu Login Status',
+            description: 'Live PAM & hardware state shared with the Flipper Login desktop app and top-bar menu.',
+        });
+
+        const modeRow = new Adw.ActionRow({
+            title: 'Authentication Mode',
+            subtitle: sys.hasAnyEnabled
+                ? (modeLabels[sys.activeMode] || sys.activeMode)
+                : 'Not enabled yet (configure from the top-bar menu or Flipper Login app)',
+        });
+        statusGroup.add(modeRow);
+
+        const svcRow = new Adw.ActionRow({
+            title: 'Protected Services & Keys',
+            subtitle: `${sys.enabledServices.length > 0 ? sys.enabledServices.join(', ') : 'None'} · ${sys.keyCount} registered key(s) · System udev unplug lock: ${sys.udevUnplugLock ? 'ON' : 'OFF'}`,
+        });
+        statusGroup.add(svcRow);
+
+        page.add(statusGroup);
+
+        // Appearance group (live D-Bus GSettings sync with Desktop App)
         const appearanceGroup = new Adw.PreferencesGroup({
             title: 'Appearance & Top Bar',
-            description: 'Automatically synchronized with the Flipper Login desktop app.',
+            description: 'Synchronized live over GSettings with the Flipper Login desktop app.',
         });
 
         const themeModel = Gtk.StringList.new(['System', 'Light', 'Dark']);
         const themeRow = new Adw.ComboRow({
             title: 'App Theme',
-            subtitle: 'Synced with the Flipper Login GTK4 desktop app.',
+            subtitle: 'Updates the Flipper Login GTK4 desktop app instantaneously.',
             model: themeModel,
         });
         const currentThemeIdx = Math.max(0, THEMES.indexOf(settings.get_string('theme')));
@@ -137,7 +140,7 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
         page.add(behaviorGroup);
         window.add(page);
 
-        // Mirror every GSettings change to shared JSON so the GTK4 app updates immediately
+        // Mirror every GSettings change to shared JSON backup
         for (const key of [
             'theme',
             'show-status-label',

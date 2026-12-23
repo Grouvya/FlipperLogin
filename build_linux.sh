@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="flipper-login"
-VERSION="1.2.1"
+VERSION="1.2.2"
 EXT_UUID="flipper-login@grouvya.github.io"
 EXT_SRC="gnome-extension/${EXT_UUID}"
 APP_DIR="AppDir"
