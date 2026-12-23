@@ -1,6 +1,6 @@
 """Flipper Login — Passwordless Ubuntu authentication using Flipper Zero U2F + PAM."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 APP_ID = "io.github.flipperlogin.App"
 APP_NAME = "Flipper Login"

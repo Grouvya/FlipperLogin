@@ -2,14 +2,14 @@
 set -euo pipefail
 
 APP_NAME="flipper-login"
-VERSION="1.0.0"
+VERSION="1.0.1"
 APP_DIR="AppDir"
 DEB_DIR="$(mktemp -d /tmp/${APP_NAME}-deb.XXXXXX)"
 trap 'rm -rf "${DEB_DIR}"' EXIT
 
 echo "Starting build process for ${APP_NAME} v${VERSION} (GTK4 + Libadwaita)..."
 
-rm -rf "${APP_DIR}" "${APP_NAME}_${VERSION}_all.deb"
+rm -rf "${APP_DIR}" "${APP_NAME}_"*"_all.deb"
 
 # 1. Prepare AppDir structure
 mkdir -p "${APP_DIR}/usr/bin"
@@ -52,6 +52,7 @@ mkdir -p "${DEB_DIR}/usr/lib/${APP_NAME}/assets"
 mkdir -p "${DEB_DIR}/usr/share/applications"
 mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "${DEB_DIR}/usr/share/pixmaps"
 mkdir -p "${DEB_DIR}/etc/udev/rules.d"
 
 cat <<EOF > "${DEB_DIR}/DEBIAN/control"
@@ -73,36 +74,106 @@ EOF
 cat <<'EOF' > "${DEB_DIR}/DEBIAN/postinst"
 #!/bin/sh
 set -e
+
+DESKTOP_FILE="/usr/share/applications/flipper-login.desktop"
+
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules >/dev/null 2>&1 || true
     udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
 fi
+
 if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
 fi
+
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
+
+# Create Desktop shortcut for the active desktop user
+REAL_USER="${SUDO_USER:-}"
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+    REAL_USER=$(logname 2>/dev/null || true)
+fi
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+    REAL_USER=$(awk -F: '$3 >= 1000 && $3 != 65534 {print $1; exit}' /etc/passwd)
+fi
+
+if [ -n "$REAL_USER" ] && [ -f "$DESKTOP_FILE" ]; then
+    USER_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+    DESKTOP_DIR=""
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+        DESKTOP_DIR=$(su -s /bin/sh "$REAL_USER" -c 'xdg-user-dir DESKTOP' 2>/dev/null || true)
+    fi
+    if [ -z "$DESKTOP_DIR" ] || [ ! -d "$DESKTOP_DIR" ]; then
+        DESKTOP_DIR="$USER_HOME/Desktop"
+    fi
+    if [ -d "$DESKTOP_DIR" ]; then
+        TARGET="$DESKTOP_DIR/flipper-login.desktop"
+        cp "$DESKTOP_FILE" "$TARGET"
+        chown "$REAL_USER:$REAL_USER" "$TARGET"
+        chmod 755 "$TARGET"
+        if command -v gio >/dev/null 2>&1; then
+            USER_UID=$(id -u "$REAL_USER")
+            DBUS_ADDR="unix:path=/run/user/$USER_UID/bus"
+            su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' gio set '$TARGET' metadata::trusted true" >/dev/null 2>&1 || true
+        fi
+    fi
+fi
+
 exit 0
 EOF
 chmod 755 "${DEB_DIR}/DEBIAN/postinst"
+
+cat <<'EOF' > "${DEB_DIR}/DEBIAN/prerm"
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    REAL_USER="${SUDO_USER:-}"
+    if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+        REAL_USER=$(logname 2>/dev/null || true)
+    fi
+    if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+        REAL_USER=$(awk -F: '$3 >= 1000 && $3 != 65534 {print $1; exit}' /etc/passwd)
+    fi
+    if [ -n "$REAL_USER" ]; then
+        USER_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+        DESKTOP_DIR=""
+        if command -v xdg-user-dir >/dev/null 2>&1; then
+            DESKTOP_DIR=$(su -s /bin/sh "$REAL_USER" -c 'xdg-user-dir DESKTOP' 2>/dev/null || true)
+        fi
+        if [ -z "$DESKTOP_DIR" ] || [ ! -d "$DESKTOP_DIR" ]; then
+            DESKTOP_DIR="$USER_HOME/Desktop"
+        fi
+        rm -f "$DESKTOP_DIR/flipper-login.desktop"
+    fi
+fi
+
+exit 0
+EOF
+chmod 755 "${DEB_DIR}/DEBIAN/prerm"
 
 cat <<'EOF' > "${DEB_DIR}/DEBIAN/postrm"
 #!/bin/sh
 set -e
 if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 exit 0
 EOF
 chmod 755 "${DEB_DIR}/DEBIAN/postrm"
 
-cp flipper_login.py "${DEB_DIR}/usr/lib/${APP_NAME}/"
-cp -r flipper_login "${DEB_DIR}/usr/lib/${APP_NAME}/"
-cp assets/flipper-login.svg "${DEB_DIR}/usr/lib/${APP_NAME}/assets/"
-rm -rf "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/__pycache__"
-chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login.py"
+install -Dm755 flipper_login.py "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login.py"
+mkdir -p "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login"
+for f in flipper_login/*.py; do
+    install -Dm644 "$f" "${DEB_DIR}/usr/lib/${APP_NAME}/$f"
+done
 chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/helper.py"
+install -Dm644 assets/flipper-login.svg "${DEB_DIR}/usr/lib/${APP_NAME}/assets/flipper-login.svg"
 
 cat <<'EOF' > "${DEB_DIR}/usr/bin/flipper-login"
 #!/bin/sh
@@ -116,9 +187,10 @@ exec python3 /usr/lib/flipper-login/flipper_login/helper.py restore-all "$@"
 EOF
 chmod 755 "${DEB_DIR}/usr/bin/flipper-login-restore"
 
-cp flipper-login.desktop "${DEB_DIR}/usr/share/applications/flipper-login.desktop"
-cp icon.png "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps/${APP_NAME}.png"
-cp icon.svg "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps/${APP_NAME}.svg"
+install -Dm644 flipper-login.desktop "${DEB_DIR}/usr/share/applications/flipper-login.desktop"
+install -Dm644 icon.png "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps/${APP_NAME}.png"
+install -Dm644 icon.svg "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps/${APP_NAME}.svg"
+install -Dm644 icon.png "${DEB_DIR}/usr/share/pixmaps/${APP_NAME}.png"
 
 cat <<'EOF' > "${DEB_DIR}/etc/udev/rules.d/70-flipper-u2f.rules"
 # Flipper Zero FIDO U2F hidraw access for local desktop users (managed by Flipper Login)

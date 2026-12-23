@@ -61,10 +61,10 @@
 ## Installation
 
 ### Method 1: Ubuntu `.deb` Package (Recommended)
-Download the latest `flipper-login_1.0.0_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, and the Flipper Zero udev rule):
+Download the latest `flipper-login_1.0.1_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
 
 ```bash
-sudo apt install ./flipper-login_1.0.0_all.deb
+sudo apt install ./flipper-login_1.0.1_all.deb
 ```
 
 ### Method 2: Snap Store
@@ -102,11 +102,11 @@ Or add it to your Ubuntu application menu:
 ```bash
 # Build native .deb package
 ./build_linux.sh
-sudo apt install ./flipper-login_1.0.0_all.deb
+sudo apt install ./flipper-login_1.0.1_all.deb
 
 # Build .snap package
 snapcraft pack
-sudo snap install --dangerous ./flipper-login_1.0.0_amd64.snap
+sudo snap install --dangerous ./flipper-login_1.0.1_amd64.snap
 ```
 
 ---
