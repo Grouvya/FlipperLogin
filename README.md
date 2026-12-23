@@ -62,10 +62,10 @@
 ## Installation
 
 ### Method 1: Ubuntu `.deb` Package (Recommended)
-Download the latest `flipper-login_1.2.0_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
+Download the latest `flipper-login_1.2.1_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, App Menu + Desktop shortcuts, and **automatically installs & enables the GNOME Shell extension** when GNOME is detected):
 
 ```bash
-sudo apt install ./flipper-login_1.2.0_all.deb
+sudo apt install ./flipper-login_1.2.1_all.deb
 ```
 
 ### Method 2: Snap Store
@@ -103,11 +103,11 @@ Or add it to your Ubuntu application menu:
 ```bash
 # Build native .deb package
 ./build_linux.sh
-sudo apt install ./flipper-login_1.2.0_all.deb
+sudo apt install ./flipper-login_1.2.1_all.deb
 
 # Build .snap package
 snapcraft pack
-sudo snap install --dangerous ./flipper-login_1.2.0_amd64.snap
+sudo snap install --dangerous ./flipper-login_1.2.1_amd64.snap
 
 # Build Flatpak locally (manifest & AppStream metainfo in flatpak/)
 flatpak-builder --user --install --force-clean build-dir flatpak/io.github.grouvya.FlipperLogin.yml

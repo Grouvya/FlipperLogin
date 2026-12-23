@@ -16,6 +16,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from . import APP_NAME, __version__
 from .backend import FlipperLoginBackend, SystemSnapshot
 from .dialogs import PamInspectorDialog, RegisterKeyDialog, TestAuthDialog
+from .gnome_ext import (
+    get_extension_status,
+    install_or_enable_extension,
+    snap_host_install_command,
+)
 from .pam_config import (
     PAM_SERVICES,
     AuthMode,
@@ -405,6 +410,21 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             description="Changes here sync live with the Flipper Login GNOME Shell top-bar extension.",
         )
 
+        # GNOME Shell Extension status & 1-click install/enable row
+        self._ext_status_row = Adw.ActionRow(
+            title="GNOME Shell Extension",
+            subtitle="Checking GNOME Shell availability...",
+            use_markup=False,
+        )
+        self._ext_status_row.add_prefix(
+            Gtk.Image.new_from_icon_name("application-x-addon-symbolic")
+        )
+        self._ext_action_btn = Gtk.Button(label="Install Extension", valign=Gtk.Align.CENTER)
+        self._ext_action_btn.add_css_class("suggested-action")
+        self._ext_action_btn.connect("clicked", self._on_install_extension_clicked)
+        self._ext_status_row.add_suffix(self._ext_action_btn)
+        group.add(self._ext_status_row)
+
         self._ext_show_label_row = Adw.SwitchRow(
             title="Show Top-Bar Status Text",
             subtitle="Display U2F Ready / Open U2F / Offline next to the GNOME top-bar icon.",
@@ -547,8 +567,56 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             self._ext_notify_row.set_active(s.notify_on_change)
             self._ext_session_lock_row.set_active(s.session_unplug_lock)
             self._ext_poll_row.set_value(s.poll_interval)
+            self._render_extension_status_row()
         finally:
             self._updating_ui = False
+
+    def _render_extension_status_row(self) -> None:
+        ext = get_extension_status()
+        if not ext.gnome_available:
+            self._ext_status_row.set_subtitle("GNOME Shell was not detected on this system.")
+            self._ext_action_btn.set_visible(False)
+        elif ext.installed_scope and ext.enabled:
+            scope = "system (.deb)" if ext.installed_scope == "system" else "user"
+            self._ext_status_row.set_subtitle(
+                f"Installed ({scope}) and enabled — synced live with this app."
+            )
+            self._ext_action_btn.set_visible(False)
+        elif ext.installed_scope and not ext.enabled:
+            self._ext_status_row.set_subtitle(
+                "Extension is installed but currently disabled in GNOME Shell."
+            )
+            self._ext_action_btn.set_label("Enable Extension")
+            self._ext_action_btn.set_visible(True)
+        elif ext.in_snap:
+            self._ext_status_row.set_subtitle(
+                "Bundled inside this Snap. Copy the 1-line command to install it into GNOME Shell."
+            )
+            self._ext_action_btn.set_label("Copy Install Command")
+            self._ext_action_btn.set_visible(True)
+        else:
+            self._ext_status_row.set_subtitle(
+                "GNOME Shell detected! Install the companion top-bar extension with one click."
+            )
+            self._ext_action_btn.set_label("Install Extension")
+            self._ext_action_btn.set_visible(True)
+
+    def _on_install_extension_clicked(self, *_args) -> None:
+        ext = get_extension_status()
+        if ext.in_snap and not ext.installed_scope:
+            cmd = snap_host_install_command()
+            display = Gdk.Display.get_default()
+            if display is not None:
+                display.get_clipboard().set(cmd)
+            self._show_toast("GNOME extension install command copied! Paste it into Terminal.")
+            return
+
+        ok, msg = install_or_enable_extension()
+        if ok:
+            self._show_toast(msg, timeout=6)
+        else:
+            self._show_error("GNOME Extension Setup", msg)
+        self._render_extension_status_row()
 
     def _on_user_pref_changed(self, *_args) -> None:
         if self._updating_ui:
@@ -561,7 +629,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
                 hide_when_disconnected=self._ext_hide_offline_row.get_active(),
                 notify_on_change=self._ext_notify_row.get_active(),
                 session_unplug_lock=self._ext_session_lock_row.get_active(),
-                poll_interval=int(self._ext_poll_row.get_value()),
+                poll_interval=int(round(self._ext_poll_row.get_value())),
             )
         )
         self._last_settings_mtime = settings_mtime_ns()

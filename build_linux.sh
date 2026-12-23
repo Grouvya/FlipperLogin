@@ -2,12 +2,14 @@
 set -euo pipefail
 
 APP_NAME="flipper-login"
-VERSION="1.2.0"
+VERSION="1.2.1"
+EXT_UUID="flipper-login@grouvya.github.io"
+EXT_SRC="gnome-extension/${EXT_UUID}"
 APP_DIR="AppDir"
 DEB_DIR="$(mktemp -d /tmp/${APP_NAME}-deb.XXXXXX)"
 trap 'rm -rf "${DEB_DIR}"' EXIT
 
-echo "Starting build process for ${APP_NAME} v${VERSION} (GTK4 + Libadwaita)..."
+echo "Starting build process for ${APP_NAME} v${VERSION} (GTK4 + Libadwaita + GNOME Extension)..."
 
 rm -rf "${APP_DIR}" "${APP_NAME}_"*"_all.deb"
 
@@ -54,6 +56,7 @@ mkdir -p "${DEB_DIR}/usr/share/applications"
 mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps"
 mkdir -p "${DEB_DIR}/usr/share/pixmaps"
+mkdir -p "${DEB_DIR}/usr/share/gnome-shell/extensions/${EXT_UUID}"
 mkdir -p "${DEB_DIR}/etc/udev/rules.d"
 
 cat <<EOF > "${DEB_DIR}/DEBIAN/control"
@@ -66,10 +69,11 @@ Maintainer: Grouvya <grouvya@gmail.com>
 Homepage: https://github.com/Grouvya/FlipperLogin
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libpam-u2f, pamu2fcfg, pkexec | policykit-1
 Description: Passwordless Ubuntu login using Flipper Zero U2F and PAM
- Flipper Login is a native GTK4 + Libadwaita desktop application that lets you
- unlock Ubuntu (GDM login screen, lock screen, sudo, Polkit, and TTY) by
- pressing OK on your Flipper Zero's built-in FIDO U2F app instead of typing
- your password, with automatic PAM backups and password fallback.
+ Flipper Login is a native GTK4 + Libadwaita desktop application and companion
+ GNOME Shell extension that lets you unlock Ubuntu (GDM login screen, lock
+ screen, sudo, Polkit, and TTY) by pressing OK on your Flipper Zero's built-in
+ FIDO U2F app instead of typing your password, with automatic PAM backups and
+ real-time settings sync.
 EOF
 
 cat <<'EOF' > "${DEB_DIR}/DEBIAN/postinst"
@@ -77,6 +81,8 @@ cat <<'EOF' > "${DEB_DIR}/DEBIAN/postinst"
 set -e
 
 DESKTOP_FILE="/usr/share/applications/flipper-login.desktop"
+EXT_UUID="flipper-login@grouvya.github.io"
+SYS_EXT_DIR="/usr/share/gnome-shell/extensions/${EXT_UUID}"
 
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules >/dev/null 2>&1 || true
@@ -91,7 +97,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 
-# Create Desktop shortcut for the active desktop user
+# Locate active desktop user
 REAL_USER="${SUDO_USER:-}"
 if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
     REAL_USER=$(logname 2>/dev/null || true)
@@ -100,24 +106,58 @@ if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
     REAL_USER=$(awk -F: '$3 >= 1000 && $3 != 65534 {print $1; exit}' /etc/passwd)
 fi
 
-if [ -n "$REAL_USER" ] && [ -f "$DESKTOP_FILE" ]; then
+if [ -n "$REAL_USER" ]; then
     USER_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
-    DESKTOP_DIR=""
-    if command -v xdg-user-dir >/dev/null 2>&1; then
-        DESKTOP_DIR=$(su -s /bin/sh "$REAL_USER" -c 'xdg-user-dir DESKTOP' 2>/dev/null || true)
+    USER_UID=$(id -u "$REAL_USER")
+    DBUS_ADDR="unix:path=/run/user/$USER_UID/bus"
+
+    # 1. Create trusted Desktop shortcut
+    if [ -f "$DESKTOP_FILE" ]; then
+        DESKTOP_DIR=""
+        if command -v xdg-user-dir >/dev/null 2>&1; then
+            DESKTOP_DIR=$(su -s /bin/sh "$REAL_USER" -c 'xdg-user-dir DESKTOP' 2>/dev/null || true)
+        fi
+        if [ -z "$DESKTOP_DIR" ] || [ ! -d "$DESKTOP_DIR" ]; then
+            DESKTOP_DIR="$USER_HOME/Desktop"
+        fi
+        if [ -d "$DESKTOP_DIR" ]; then
+            TARGET="$DESKTOP_DIR/flipper-login.desktop"
+            cp "$DESKTOP_FILE" "$TARGET"
+            chown "$REAL_USER:$REAL_USER" "$TARGET"
+            chmod 755 "$TARGET"
+            if command -v gio >/dev/null 2>&1; then
+                su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' gio set '$TARGET' metadata::trusted true" >/dev/null 2>&1 || true
+            fi
+        fi
     fi
-    if [ -z "$DESKTOP_DIR" ] || [ ! -d "$DESKTOP_DIR" ]; then
-        DESKTOP_DIR="$USER_HOME/Desktop"
-    fi
-    if [ -d "$DESKTOP_DIR" ]; then
-        TARGET="$DESKTOP_DIR/flipper-login.desktop"
-        cp "$DESKTOP_FILE" "$TARGET"
-        chown "$REAL_USER:$REAL_USER" "$TARGET"
-        chmod 755 "$TARGET"
-        if command -v gio >/dev/null 2>&1; then
-            USER_UID=$(id -u "$REAL_USER")
-            DBUS_ADDR="unix:path=/run/user/$USER_UID/bus"
-            su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' gio set '$TARGET' metadata::trusted true" >/dev/null 2>&1 || true
+
+    # 2. Auto-detect GNOME Shell and enable the bundled GNOME Shell extension
+    if command -v gnome-shell >/dev/null 2>&1 || [ -d /usr/share/gnome-shell ]; then
+        if [ -d "$SYS_EXT_DIR" ]; then
+            # Remove any stale user-local copy so it never shadows the updated system .deb extension
+            USER_EXT_DIR="$USER_HOME/.local/share/gnome-shell/extensions/${EXT_UUID}"
+            if [ -d "$USER_EXT_DIR" ]; then
+                rm -rf "$USER_EXT_DIR"
+            fi
+
+            if command -v gnome-extensions >/dev/null 2>&1; then
+                su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' gnome-extensions enable '${EXT_UUID}'" >/dev/null 2>&1 || true
+            fi
+
+            # Also ensure enabled in user GSettings so it activates automatically on next Wayland login
+            if command -v gsettings >/dev/null 2>&1; then
+                su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' python3 - <<'PYEOF'
+import ast, subprocess
+uuid = 'flipper-login@grouvya.github.io'
+res = subprocess.run(['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'], capture_output=True, text=True)
+if res.returncode == 0:
+    raw = res.stdout.strip()
+    xs = [] if raw.startswith('@as') else ast.literal_eval(raw)
+    if uuid not in xs:
+        xs.append(uuid)
+        subprocess.run(['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', repr(xs)], check=False)
+PYEOF" >/dev/null 2>&1 || true
+            fi
         fi
     fi
 fi
@@ -130,6 +170,8 @@ cat <<'EOF' > "${DEB_DIR}/DEBIAN/prerm"
 #!/bin/sh
 set -e
 
+EXT_UUID="flipper-login@grouvya.github.io"
+
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     REAL_USER="${SUDO_USER:-}"
     if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
@@ -140,6 +182,9 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     fi
     if [ -n "$REAL_USER" ]; then
         USER_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+        USER_UID=$(id -u "$REAL_USER")
+        DBUS_ADDR="unix:path=/run/user/$USER_UID/bus"
+
         DESKTOP_DIR=""
         if command -v xdg-user-dir >/dev/null 2>&1; then
             DESKTOP_DIR=$(su -s /bin/sh "$REAL_USER" -c 'xdg-user-dir DESKTOP' 2>/dev/null || true)
@@ -148,6 +193,10 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
             DESKTOP_DIR="$USER_HOME/Desktop"
         fi
         rm -f "$DESKTOP_DIR/flipper-login.desktop"
+
+        if command -v gnome-extensions >/dev/null 2>&1; then
+            su -s /bin/sh "$REAL_USER" -c "DBUS_SESSION_BUS_ADDRESS='$DBUS_ADDR' gnome-extensions disable '${EXT_UUID}'" >/dev/null 2>&1 || true
+        fi
     fi
 fi
 
@@ -176,6 +225,16 @@ done
 chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/helper.py"
 chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/unplug_lock.py"
 install -Dm644 assets/flipper-login.svg "${DEB_DIR}/usr/lib/${APP_NAME}/assets/flipper-login.svg"
+
+# Bundle GNOME Shell Extension system-wide with compiled GSettings schema
+if [ -d "${EXT_SRC}" ]; then
+    cp -r "${EXT_SRC}/." "${DEB_DIR}/usr/share/gnome-shell/extensions/${EXT_UUID}/"
+    if command -v glib-compile-schemas >/dev/null 2>&1; then
+        glib-compile-schemas "${DEB_DIR}/usr/share/gnome-shell/extensions/${EXT_UUID}/schemas"
+    fi
+    find "${DEB_DIR}/usr/share/gnome-shell/extensions/${EXT_UUID}" -type d -exec chmod 755 {} +
+    find "${DEB_DIR}/usr/share/gnome-shell/extensions/${EXT_UUID}" -type f -exec chmod 644 {} +
+fi
 
 cat <<'EOF' > "${DEB_DIR}/usr/bin/flipper-login"
 #!/bin/sh

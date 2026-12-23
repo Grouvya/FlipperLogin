@@ -1,16 +1,17 @@
 name: flipper-login
 base: core24
-version: '1.2.0'
+version: '1.2.1'
 title: Flipper Login
 summary: Log in to Ubuntu with your Flipper Zero instead of typing a password
 description: |
-  Flipper Login is a modern native GTK4 & Libadwaita desktop application for
-  setting up passwordless Ubuntu login using your Flipper Zero's built-in
-  FIDO U2F app and Linux PAM (pam_u2f).
+  Flipper Login is a modern native GTK4 & Libadwaita desktop application and
+  companion GNOME Shell extension for setting up standalone & passwordless
+  Ubuntu login using your Flipper Zero's built-in FIDO U2F app and Linux PAM.
 
   Features:
   - Standalone Flipper-Only mode (no password fallback — unplugging prompts to plug in your named Flipper Zero to unlock)
-  - Optional Lock Screen on Unplug (auto-locks Ubuntu when Flipper Zero is disconnected, debounced so switching to U2F never false-locks)
+  - Optional Lock Screen on Unplug (debounced so switching to U2F mode never false-locks)
+  - Full-parity GNOME Shell 46–50 top-bar extension bundled inside the package with real-time bidirectional settings sync
   - Live Flipper Zero USB & FIDO U2F HID detection (no custom firmware needed)
   - Guided Flipper Zero U2F key registration wizard
   - Flipper Only (Standalone), Password Fallback, and Two-Factor (2FA) modes
@@ -19,9 +20,11 @@ description: |
   - Automatic PAM backups, lockout guardrails, and one-click recovery
   - Native System, Light, and Dark Libadwaita themes
 
-  Note: Strict Snap confinement restricts direct writes to host /etc/pam.d.
-  For one-click host PAM configuration via pkexec, install the native Ubuntu
-  .deb package from https://github.com/Grouvya/FlipperLogin/releases.
+  Note: Strict Snap confinement restricts direct writes to host /etc/pam.d and
+  ~/.local/share/gnome-shell/extensions. For automatic GNOME extension install
+  and one-click host PAM configuration, install the native Ubuntu .deb package
+  from https://github.com/Grouvya/FlipperLogin/releases (or run
+  `flipper-login.install-extension` for the bundled GNOME extension).
 
 license: MIT
 source-code: https://github.com/Grouvya/FlipperLogin
@@ -49,10 +52,19 @@ apps:
     environment:
       PYTHONPATH: $SNAP/usr/lib/python3/dist-packages:$SNAP/lib/flipper-login:$PYTHONPATH
 
+  install-extension:
+    command: bin/flipper-login-install-extension
+    plugs:
+      - home
+    environment:
+      PYTHONPATH: $SNAP/usr/lib/python3/dist-packages:$SNAP/lib/flipper-login:$PYTHONPATH
+
 parts:
   flipper-login:
     plugin: nil
     source: .
+    build-packages:
+      - libglib2.0-bin
     stage-packages:
       - python3-gi
       - python3-gi-cairo
@@ -65,9 +77,24 @@ parts:
       install -Dm644 snap/gui/flipper-login.desktop "$CRAFT_PART_INSTALL/usr/share/applications/flipper-login.desktop"
       install -Dm644 snap/gui/flipper-login.png "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/256x256/apps/flipper-login.png"
       install -Dm644 icon.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/flipper-login.svg"
+
+      # Bundle compiled GNOME Shell extension inside the Snap
+      EXT_UUID="flipper-login@grouvya.github.io"
+      mkdir -p "$CRAFT_PART_INSTALL/share/gnome-shell/extensions/$EXT_UUID"
+      cp -r "gnome-extension/$EXT_UUID/." "$CRAFT_PART_INSTALL/share/gnome-shell/extensions/$EXT_UUID/"
+      glib-compile-schemas "$CRAFT_PART_INSTALL/share/gnome-shell/extensions/$EXT_UUID/schemas"
+      find "$CRAFT_PART_INSTALL/share/gnome-shell/extensions/$EXT_UUID" -type d -exec chmod 755 {} +
+      find "$CRAFT_PART_INSTALL/share/gnome-shell/extensions/$EXT_UUID" -type f -exec chmod 644 {} +
+
       mkdir -p "$CRAFT_PART_INSTALL/bin"
       cat <<'EOF' > "$CRAFT_PART_INSTALL/bin/flipper-login"
       #!/bin/sh
       exec python3 "$SNAP/lib/flipper-login/flipper_login.py" "$@"
       EOF
       chmod 755 "$CRAFT_PART_INSTALL/bin/flipper-login"
+
+      cat <<'EOF' > "$CRAFT_PART_INSTALL/bin/flipper-login-install-extension"
+      #!/bin/sh
+      exec python3 "$SNAP/lib/flipper-login/flipper_login.py" --install-extension "$@"
+      EOF
+      chmod 755 "$CRAFT_PART_INSTALL/bin/flipper-login-install-extension"

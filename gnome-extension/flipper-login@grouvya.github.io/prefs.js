@@ -6,13 +6,38 @@ import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import {saveSharedSettingsJson} from './detector.js';
+import {loadSharedSettingsJson, saveSharedSettingsJson} from './detector.js';
 
 const THEMES = ['system', 'light', 'dark'];
 
 export default class FlipperLoginPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+
+        // Pull latest shared settings written by the GTK4 desktop app first
+        const shared = loadSharedSettingsJson();
+        if (shared) {
+            if (typeof shared.theme === 'string' && THEMES.includes(shared.theme) &&
+                settings.get_string('theme') !== shared.theme)
+                settings.set_string('theme', shared.theme);
+            if (typeof shared.show_status_label === 'boolean' &&
+                settings.get_boolean('show-status-label') !== shared.show_status_label)
+                settings.set_boolean('show-status-label', shared.show_status_label);
+            if (typeof shared.hide_when_disconnected === 'boolean' &&
+                settings.get_boolean('hide-when-disconnected') !== shared.hide_when_disconnected)
+                settings.set_boolean('hide-when-disconnected', shared.hide_when_disconnected);
+            if (typeof shared.notify_on_change === 'boolean' &&
+                settings.get_boolean('notify-on-change') !== shared.notify_on_change)
+                settings.set_boolean('notify-on-change', shared.notify_on_change);
+            if (typeof shared.session_unplug_lock === 'boolean' &&
+                settings.get_boolean('session-unplug-lock') !== shared.session_unplug_lock)
+                settings.set_boolean('session-unplug-lock', shared.session_unplug_lock);
+            if (typeof shared.poll_interval === 'number') {
+                const clamped = Math.max(1, Math.min(10, Math.round(shared.poll_interval)));
+                if (settings.get_int('poll-interval') !== clamped)
+                    settings.set_int('poll-interval', clamped);
+            }
+        }
 
         const syncJson = () => {
             saveSharedSettingsJson({
@@ -51,6 +76,11 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
                 settings.set_string('theme', val);
                 syncJson();
             }
+        });
+        settings.connect('changed::theme', () => {
+            const idx = Math.max(0, THEMES.indexOf(settings.get_string('theme')));
+            if (themeRow.get_selected() !== idx)
+                themeRow.set_selected(idx);
         });
         appearanceGroup.add(themeRow);
 

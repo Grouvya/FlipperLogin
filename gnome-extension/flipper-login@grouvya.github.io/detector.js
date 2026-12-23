@@ -86,27 +86,27 @@ function isFlipperIdentity(vid, manufacturer, product, serial) {
     return m.includes('flipper') || p.includes('flipper') || s.startsWith('flip_');
 }
 
-function findUsbAncestor(deviceLinkPath) {
+function resolveSysfsRealpath(linkPath) {
     try {
-        const file = Gio.File.new_for_path(deviceLinkPath);
-        const info = file.query_info('standard::symlink-target', Gio.FileQueryInfoFlags.NONE, null);
-        const target = info.get_symlink_target();
+        const target = GLib.file_read_link(linkPath);
         if (!target)
-            return null;
-        let current = target.startsWith('/')
-            ? Gio.File.new_for_path(target)
-            : file.get_parent().resolve_relative_path(target);
-
-        for (let i = 0; i < 10 && current; i++) {
-            const p = current.get_path();
-            if (p &&
-                GLib.file_test(`${p}/idVendor`, GLib.FileTest.IS_REGULAR) &&
-                GLib.file_test(`${p}/idProduct`, GLib.FileTest.IS_REGULAR))
-                return p;
-            current = current.get_parent();
-        }
+            return linkPath;
+        const parent = GLib.path_get_dirname(linkPath);
+        return GLib.canonicalize_filename(target, parent);
     } catch {
-        return null;
+        return linkPath;
+    }
+}
+
+function findUsbAncestorForHidraw(entryName) {
+    // /sys/class/hidraw/hidrawN is itself a symlink to ../../devices/.../hidraw/hidrawN
+    const realHidraw = resolveSysfsRealpath(`/sys/class/hidraw/${entryName}`);
+    let current = GLib.path_get_dirname(realHidraw);
+    for (let i = 0; i < 10 && current && current !== '/'; i++) {
+        if (GLib.file_test(`${current}/idVendor`, GLib.FileTest.IS_REGULAR) &&
+            GLib.file_test(`${current}/idProduct`, GLib.FileTest.IS_REGULAR))
+            return current;
+        current = GLib.path_get_dirname(current);
     }
     return null;
 }
@@ -126,7 +126,7 @@ export function detectFlipper() {
     for (const entry of listDirNames('/sys/class/hidraw')) {
         const devDir = `/sys/class/hidraw/${entry}/device`;
         const desc = readBytesFile(`${devDir}/report_descriptor`);
-        const usbDir = findUsbAncestor(devDir);
+        const usbDir = findUsbAncestorForHidraw(entry);
 
         const vid = usbDir ? readTextFile(`${usbDir}/idVendor`).toLowerCase() : '';
         const pid = usbDir ? readTextFile(`${usbDir}/idProduct`).toLowerCase() : '';

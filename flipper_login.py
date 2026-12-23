@@ -51,6 +51,13 @@ class FlipperLoginApp(Adw.Application):
 
 
 def main() -> int:
+    if "--install-extension" in sys.argv[1:]:
+        from flipper_login.gnome_ext import install_or_enable_extension
+
+        ok, msg = install_or_enable_extension()
+        print(msg)
+        return 0 if ok else 1
+
     app = FlipperLoginApp()
     return app.run(sys.argv)
 

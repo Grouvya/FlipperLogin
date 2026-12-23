@@ -66,3 +66,12 @@ echo "  Launcher: ${BIN_DIR}/flipper-login"
 echo "  App Menu: ${APP_DIR}/flipper-login.desktop"
 echo "  Desktop:  ${DESKTOP_DIR}/flipper-login.desktop"
 echo "  Icon:     ${ICON_PATH}"
+
+# Auto-detect GNOME Shell and install the companion GNOME Shell extension
+if command -v gnome-shell >/dev/null 2>&1 || [ -d /usr/share/gnome-shell ]; then
+    if [ -x "${PROJECT_DIR}/gnome-extension/install-extension.sh" ]; then
+        echo ""
+        echo "GNOME Shell detected — installing companion GNOME Shell extension..."
+        "${PROJECT_DIR}/gnome-extension/install-extension.sh"
+    fi
+fi

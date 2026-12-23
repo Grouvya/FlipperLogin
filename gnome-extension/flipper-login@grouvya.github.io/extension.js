@@ -3,7 +3,6 @@
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
-import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
@@ -55,6 +54,7 @@ class FlipperIndicator extends PanelMenu.Button {
         this._updatingMenu = false;
         this._pendingRestoreConfirm = false;
         this._pendingRemoveKeyId = null;
+        this._lastKeysSignature = null;
 
         this._sys = null;
         this._flipper = null;
@@ -784,7 +784,17 @@ class FlipperIndicator extends PanelMenu.Button {
 
             const keyWord = sys.keyCount === 1 ? '1 key' : `${sys.keyCount} keys`;
             this._keysSubmenu.label.text = `Flipper Keys (${keyWord})`;
-            this._rebuildKeysSubmenu(sys, flipper);
+            const keysSig = JSON.stringify({
+                ready: sys.prerequisitesReady,
+                busy: this._busy,
+                pendingRemove: this._pendingRemoveKeyId,
+                mode: flipper.mode,
+                keys: sys.keys.map(k => [k.keyId, k.label]),
+            });
+            if (keysSig !== this._lastKeysSignature) {
+                this._lastKeysSignature = keysSig;
+                this._rebuildKeysSubmenu(sys, flipper);
+            }
 
             this._udevUnplugSwitch.setToggleState(sys.udevUnplugLock);
             this._udevUnplugSwitch.setSensitive(canToggleServices);
@@ -833,21 +843,29 @@ class FlipperIndicator extends PanelMenu.Button {
         this._lastMode = flipper.mode;
     }
 
-    _launchApp() {
+    async _launchApp() {
         const desktopIds = [
             'io.github.grouvya.FlipperLogin.desktop',
             'flipper-login.desktop',
             'flipper-login_flipper-login.desktop',
         ];
-        const DesktopAppInfo = GioUnix?.DesktopAppInfo ?? Gio.DesktopAppInfo;
-        for (const desktopId of desktopIds) {
-            const appInfo = DesktopAppInfo.new(desktopId);
-            if (appInfo) {
-                try {
-                    appInfo.launch([], null);
-                    return;
-                } catch {
-                    // Try next launcher
+        let DesktopAppInfo = null;
+        try {
+            const GioUnix = (await import('gi://GioUnix')).default;
+            DesktopAppInfo = GioUnix?.DesktopAppInfo ?? null;
+        } catch {
+            DesktopAppInfo = Gio.DesktopAppInfo;
+        }
+        if (DesktopAppInfo) {
+            for (const desktopId of desktopIds) {
+                const appInfo = DesktopAppInfo.new(desktopId);
+                if (appInfo) {
+                    try {
+                        appInfo.launch([], null);
+                        return;
+                    } catch {
+                        // Try next launcher
+                    }
                 }
             }
         }

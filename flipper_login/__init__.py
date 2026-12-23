@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 APP_ID = os.environ.get("FLATPAK_ID", "io.github.grouvya.FlipperLogin")
 APP_NAME = "Flipper Login"
