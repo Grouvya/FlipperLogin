@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,13 +19,16 @@ from . import (
     PAM_U2F_APPID,
     PAM_U2F_ORIGIN,
     UDEV_RULE_PATH,
+    UNPLUG_LOCK_UDEV_RULE_PATH,
 )
 from .pam_config import (
     PAM_SERVICES,
     AuthMode,
     KeyRecord,
     ServiceState,
+    get_primary_device_name,
     inspect_service_state,
+    is_unplug_lock_enabled,
     list_backups,
     load_user_keys,
     parse_pamu2fcfg_output,
@@ -45,6 +49,8 @@ class SystemSnapshot:
     keys: List[KeyRecord]
     services: Dict[str, ServiceState]
     active_mode: AuthMode
+    lock_on_unplug: bool
+    primary_device_name: str
     backups: List[dict]
 
     @property
@@ -84,26 +90,38 @@ class FlipperLoginBackend:
             if st.enabled and st.mode and detected_mode is None:
                 detected_mode = st.mode
 
+        keys = load_user_keys(
+            self.username,
+            authfile_path=Path(AUTHFILE_PATH),
+            metadata_path=Path(METADATA_PATH),
+        )
+        flipper = detect_flipper()
+        primary_name = (
+            keys[0].label
+            if keys
+            else (
+                flipper.display_name
+                if flipper.product or flipper.serial
+                else get_primary_device_name(self.username)
+            )
+        )
+
         return SystemSnapshot(
             username=self.username,
             has_pamu2fcfg=shutil.which("pamu2fcfg") is not None,
             has_pam_u2f_module=_find_pam_u2f_module(),
             has_udev_rule=Path(UDEV_RULE_PATH).is_file(),
             has_pkexec=shutil.which("pkexec") is not None,
-            flipper=detect_flipper(),
-            keys=load_user_keys(
-                self.username,
-                authfile_path=Path(AUTHFILE_PATH),
-                metadata_path=Path(METADATA_PATH),
-            ),
+            flipper=flipper,
+            keys=keys,
             services=services,
-            active_mode=detected_mode or AuthMode.SUFFICIENT,
+            active_mode=detected_mode or AuthMode.STANDALONE,
+            lock_on_unplug=is_unplug_lock_enabled(Path(UNPLUG_LOCK_UDEV_RULE_PATH)),
+            primary_device_name=primary_name,
             backups=list_backups(Path(BACKUP_DIR)),
         )
 
     def _run_helper(self, helper_args: List[str], timeout: int = 120) -> dict:
-        import os
-
         if os.environ.get("SNAP") and shutil.which("pkexec") is None:
             raise RuntimeError(
                 "Snap strict confinement cannot run pkexec to modify /etc/pam.d directly. "
@@ -122,7 +140,6 @@ class FlipperLoginBackend:
         stderr = proc.stderr.strip()
 
         if stdout:
-            # Helper prints a JSON object on the final line
             last_line = stdout.splitlines()[-1]
             try:
                 data = json.loads(last_line)
@@ -143,12 +160,7 @@ class FlipperLoginBackend:
         return self._run_helper(["install-udev"], timeout=30)
 
     def register_flipper_key(self, label: str) -> dict:
-        """Register the currently connected Flipper Zero U2F key.
-
-        Tries unprivileged `pamu2fcfg` first (fastest, least privilege), then saves via helper.
-        If `/dev/hidraw*` permissions block non-root access, transparently falls back to
-        running `pamu2fcfg` inside the privileged helper.
-        """
+        """Register the currently connected Flipper Zero U2F key."""
         flipper = detect_flipper()
         if not flipper.is_u2f_ready:
             raise RuntimeError(
@@ -187,14 +199,12 @@ class FlipperLoginBackend:
                 )
 
             err_text = (proc.stderr or proc.stdout).strip()
-            # Only fall back to root helper on hidraw permission errors
             if "permission" not in err_text.lower() and "no device" not in err_text.lower():
                 raise RuntimeError(
                     err_text
                     or "Registration timed out or was cancelled on the Flipper Zero."
                 )
 
-        # Fallback: run pamu2fcfg inside the privileged helper
         return self._run_helper(
             [
                 "register-key",
@@ -212,17 +222,25 @@ class FlipperLoginBackend:
             timeout=60,
         )
 
-    def apply_pam_settings(self, services: Dict[str, bool], mode: AuthMode) -> dict:
-        return self._run_helper(
-            [
-                "apply-pam",
-                "--mode",
-                mode.value,
-                "--services-json",
-                json.dumps(services),
-            ],
-            timeout=60,
-        )
+    def apply_pam_settings(
+        self,
+        services: Dict[str, bool],
+        mode: AuthMode,
+        device_name: str = "Flipper Zero",
+        lock_on_unplug: bool = False,
+    ) -> dict:
+        args = [
+            "apply-pam",
+            "--mode",
+            mode.value,
+            "--services-json",
+            json.dumps(services),
+            "--device-name",
+            device_name,
+        ]
+        if lock_on_unplug:
+            args.append("--lock-on-unplug")
+        return self._run_helper(args, timeout=60)
 
     def restore_all(self) -> dict:
         return self._run_helper(["restore-all"], timeout=60)

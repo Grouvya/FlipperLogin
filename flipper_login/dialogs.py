@@ -12,9 +12,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from . import AUTHFILE_PATH, BACKUP_DIR
+from . import AUTHFILE_PATH, BACKUP_DIR, UNPLUG_LOCK_UDEV_RULE_PATH
 from .backend import FlipperLoginBackend
-from .pam_config import PAM_SERVICES, inspect_service_state, list_backups
+from .pam_config import (
+    PAM_SERVICES,
+    inspect_service_state,
+    is_unplug_lock_enabled,
+    list_backups,
+)
 from .usb_monitor import DeviceMode, FlipperStatus, detect_flipper
 
 
@@ -384,10 +389,11 @@ class PamInspectorDialog(Adw.Window):
 
         # Build diagnostic text
         lines = [
-            f"Authfile: {AUTHFILE_PATH}",
-            f"Exists:   {'Yes' if Path(AUTHFILE_PATH).is_file() else 'No'}",
-            f"Backups:  {BACKUP_DIR}",
-            f"Recovery: {backend.emergency_restore_command()}",
+            f"Authfile:      {AUTHFILE_PATH}",
+            f"Exists:        {'Yes' if Path(AUTHFILE_PATH).is_file() else 'No'}",
+            f"Unplug Lock:   {'ENABLED' if is_unplug_lock_enabled(Path(UNPLUG_LOCK_UDEV_RULE_PATH)) else 'disabled'}",
+            f"Backups:       {BACKUP_DIR}",
+            f"Recovery:      {backend.emergency_restore_command()}",
             "",
             "=== Managed PAM Services ===",
         ]

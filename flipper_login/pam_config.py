@@ -1,4 +1,4 @@
-"""Pure PAM configuration parser/editor, u2f_keys manager, and backup engine.
+"""Pure PAM configuration parser/editor, u2f_keys manager, udev rules, and backup engine.
 
 All PAM edits are strictly delimited by `# BEGIN flipper-login` / `# END flipper-login`
 markers, validated before atomic replacement, and backed up before modification.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass
@@ -22,9 +23,9 @@ from . import (
     BACKUP_DIR,
     METADATA_PATH,
     PAM_U2F_APPID,
-    PAM_U2F_CUE_PROMPT,
     PAM_U2F_ORIGIN,
     UDEV_RULE_PATH,
+    UNPLUG_LOCK_UDEV_RULE_PATH,
 )
 
 MARKER_BEGIN = "# BEGIN flipper-login (managed — do not edit manually)"
@@ -32,6 +33,7 @@ MARKER_END = "# END flipper-login"
 
 
 class AuthMode(str, Enum):
+    STANDALONE = "standalone"  # Flipper ONLY: no password fallback; prompts to plug in Flipper
     SUFFICIENT = "sufficient"  # Passwordless: Flipper OR password fallback
     REQUIRED = "required"  # Two-factor: Password AND Flipper
 
@@ -50,7 +52,7 @@ PAM_SERVICES: Tuple[PamServiceSpec, ...] = (
     PamServiceSpec(
         service_id="gdm-password",
         title="Desktop Login & Lock Screen (GDM)",
-        description="Unlock Ubuntu login screen and lock screen by pressing OK on your Flipper Zero.",
+        description="Unlock Ubuntu login screen and lock screen with your Flipper Zero.",
         etc_path="/etc/pam.d/gdm-password",
         vendor_fallback_path="/usr/lib/pam.d/gdm-password",
         recommended=True,
@@ -74,7 +76,7 @@ PAM_SERVICES: Tuple[PamServiceSpec, ...] = (
     PamServiceSpec(
         service_id="login",
         title="Console / TTY Login",
-        description="Log in on virtual Linux consoles (Ctrl+Alt+F3..F6) with your Flipper Zero.",
+        description="Log in on virtual Linux consoles (Ctrl+Alt+F3..F6). Keep OFF for emergency password recovery.",
         etc_path="/etc/pam.d/login",
         vendor_fallback_path="/usr/lib/pam.d/login",
         recommended=False,
@@ -107,14 +109,28 @@ def compute_key_id(raw_token: str) -> str:
     return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()[:12]
 
 
-def parse_pamu2fcfg_output(output: str, expected_user: str) -> str:
-    """Extract the raw key token ('KeyHandle,UserKey,...') from pamu2fcfg stdout.
+def sanitize_pam_label(label: str) -> str:
+    """Sanitize a Flipper Zero device name for safe inclusion inside PAM [...] arguments."""
+    cleaned = re.sub(r"[\r\n]+", " ", (label or "").strip())
+    cleaned = re.sub(r"[\[\]\"'`\\]", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:48] if cleaned else "Flipper Zero"
 
-    pamu2fcfg emits either:
-      `<username>:<KeyHandle>,<UserKey>,<CoseType>,<Options>`
-    or (with `-n`):
-      `:<KeyHandle>,<UserKey>,<CoseType>,<Options>`
-    """
+
+def format_unplug_prompt(device_name: str) -> str:
+    """Build the interactive lock/login prompt asking the user to plug in their Flipper Zero."""
+    safe = sanitize_pam_label(device_name)
+    return f"Plug in {safe} to unlock (open Apps -> USB -> U2F, then press Enter)"
+
+
+def format_cue_prompt(device_name: str) -> str:
+    """Build the cue prompt asking the user to press OK on their Flipper Zero."""
+    safe = sanitize_pam_label(device_name)
+    return f"Press OK on {safe}..."
+
+
+def parse_pamu2fcfg_output(output: str, expected_user: str) -> str:
+    """Extract the raw key token ('KeyHandle,UserKey,...') from pamu2fcfg stdout."""
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     if not lines:
         raise ValueError("pamu2fcfg produced no output.")
@@ -197,6 +213,24 @@ def load_user_keys(
             )
         )
     return records
+
+
+def get_primary_device_name(
+    username: Optional[str] = None,
+    authfile_path: Path = Path(AUTHFILE_PATH),
+    metadata_path: Path = Path(METADATA_PATH),
+) -> str:
+    """Return the label of the primary registered Flipper Zero for PAM prompts."""
+    if username:
+        keys = load_user_keys(username, authfile_path=authfile_path, metadata_path=metadata_path)
+        if keys:
+            return sanitize_pam_label(keys[0].label)
+
+    meta = _load_metadata(metadata_path)
+    for info in meta.get("keys", {}).values():
+        if isinstance(info, dict) and info.get("label"):
+            return sanitize_pam_label(str(info["label"]))
+    return "Flipper Zero"
 
 
 def _load_metadata(metadata_path: Path) -> dict:
@@ -308,25 +342,49 @@ def build_pam_u2f_block(
     authfile_path: str = AUTHFILE_PATH,
     origin: str = PAM_U2F_ORIGIN,
     appid: str = PAM_U2F_APPID,
-    cue_prompt: str = PAM_U2F_CUE_PROMPT,
+    device_name: str = "Flipper Zero",
 ) -> str:
-    """Build the managed PAM block to insert into a service file."""
-    pam_line = (
-        f"auth {mode.value} pam_u2f.so "
+    """Build the managed PAM block to insert into a service file.
+
+    Security notes:
+      - `nouserok` returns PAM_SUCCESS in pam_u2f when a user is absent from authfile,
+        so it is ONLY used in `required` (2FA) mode AFTER password verification.
+      - In `standalone` mode:
+          Line 1 unlocks immediately if the Flipper Zero is already plugged in (U2F open).
+          Line 2 prompts `Plug in <device_name> to unlock ...` if unplugged, and uses
+          `default=die` so PAM NEVER falls back to `@include common-auth` (password) for
+          registered users, while `user_unknown=ignore` keeps unregistered users unaffected.
+    """
+    cue_text = format_cue_prompt(device_name)
+    unplug_text = format_unplug_prompt(device_name)
+    common_args = (
         f"authfile={authfile_path} "
         f"origin={origin} "
         f"appid={appid} "
-        f"cue [cue_prompt={cue_prompt}] "
-        f"nouserok"
+        f"cue [cue_prompt={cue_text}]"
     )
+
+    if mode == AuthMode.STANDALONE:
+        line1 = (
+            f"auth [success=done user_unknown=ignore default=ignore] pam_u2f.so {common_args}"
+        )
+        line2 = (
+            f"auth [success=done user_unknown=ignore default=die] pam_u2f.so "
+            f"{common_args} interactive [prompt={unplug_text}]"
+        )
+        return f"{MARKER_BEGIN}\n{line1}\n{line2}\n{MARKER_END}"
+
+    if mode == AuthMode.SUFFICIENT:
+        pam_line = f"auth sufficient pam_u2f.so {common_args}"
+        return f"{MARKER_BEGIN}\n{pam_line}\n{MARKER_END}"
+
+    # AuthMode.REQUIRED (2FA: password verified first, then Flipper Zero)
+    pam_line = f"auth required pam_u2f.so {common_args} nouserok"
     return f"{MARKER_BEGIN}\n{pam_line}\n{MARKER_END}"
 
 
 def strip_managed_block(content: str) -> Tuple[str, bool]:
-    """Remove any existing flipper-login managed block from PAM file text.
-
-    Returns (cleaned_content, was_present).
-    """
+    """Remove any existing flipper-login managed block from PAM file text."""
     lines = content.splitlines(keepends=True)
     out: List[str] = []
     in_block = False
@@ -352,6 +410,7 @@ def strip_managed_block(content: str) -> Tuple[str, bool]:
 def inspect_pam_content(content: str) -> Tuple[bool, Optional[AuthMode]]:
     """Inspect a PAM file's contents and report whether flipper-login is enabled and its mode."""
     in_block = False
+    block_lines: List[str] = []
     for line in content.splitlines():
         stripped = line.strip()
         if stripped == MARKER_BEGIN or stripped.startswith("# BEGIN flipper-login"):
@@ -361,33 +420,49 @@ def inspect_pam_content(content: str) -> Tuple[bool, Optional[AuthMode]]:
             if stripped == MARKER_END or stripped.startswith("# END flipper-login"):
                 break
             if "pam_u2f.so" in stripped:
-                parts = stripped.split()
-                if len(parts) >= 2 and parts[0] == "auth":
-                    if parts[1] == AuthMode.REQUIRED.value:
-                        return True, AuthMode.REQUIRED
-                    return True, AuthMode.SUFFICIENT
-    return False, None
+                block_lines.append(stripped)
+
+    if not block_lines:
+        return False, None
+
+    joined = "\n".join(block_lines)
+    if "default=die" in joined:
+        return True, AuthMode.STANDALONE
+    for ln in block_lines:
+        parts = ln.split()
+        if len(parts) >= 2 and parts[0] == "auth":
+            if parts[1] == AuthMode.REQUIRED.value:
+                return True, AuthMode.REQUIRED
+            if parts[1] == AuthMode.SUFFICIENT.value:
+                return True, AuthMode.SUFFICIENT
+    return True, AuthMode.SUFFICIENT
 
 
 def apply_pam_block_to_content(
     content: str,
     enabled: bool,
-    mode: AuthMode = AuthMode.SUFFICIENT,
+    mode: AuthMode = AuthMode.STANDALONE,
     authfile_path: str = AUTHFILE_PATH,
+    device_name: str = "Flipper Zero",
 ) -> str:
     """Pure transformation: insert, update, or remove the flipper-login PAM block.
 
     Placement:
-      - `sufficient` (passwordless): immediately BEFORE `@include common-auth` so Flipper
-        Zero logs you in first, falling back to password if not present.
-      - `required` (2FA): immediately AFTER `@include common-auth` so password is checked
-        first and Flipper Zero confirms the second factor.
+      - `standalone` & `sufficient`: immediately BEFORE `@include common-auth`
+      - `required` (2FA): immediately AFTER `@include common-auth`
     """
     cleaned, _ = strip_managed_block(content)
     if not enabled:
         return cleaned
 
-    block = build_pam_u2f_block(mode=mode, authfile_path=authfile_path) + "\n"
+    block = (
+        build_pam_u2f_block(
+            mode=mode,
+            authfile_path=authfile_path,
+            device_name=device_name,
+        )
+        + "\n"
+    )
     lines = cleaned.splitlines(keepends=True)
 
     include_idx: Optional[int] = None
@@ -401,11 +476,10 @@ def apply_pam_block_to_content(
             "Safety check failed: '@include common-auth' not found in PAM file."
         )
 
-    insert_at = include_idx if mode == AuthMode.SUFFICIENT else include_idx + 1
+    insert_at = include_idx if mode in (AuthMode.STANDALONE, AuthMode.SUFFICIENT) else include_idx + 1
     new_lines = lines[:insert_at] + [block] + lines[insert_at:]
     result = "".join(new_lines)
 
-    # Post-check: ensure @include common-auth was preserved!
     if "@include common-auth" not in result:
         raise ValueError("Safety check failed: '@include common-auth' missing after edit.")
     return result
@@ -484,7 +558,8 @@ def backup_pam_file(
 def configure_pam_service(
     service_id: str,
     enabled: bool,
-    mode: AuthMode = AuthMode.SUFFICIENT,
+    mode: AuthMode = AuthMode.STANDALONE,
+    device_name: Optional[str] = None,
     authfile_path: Path = Path(AUTHFILE_PATH),
     metadata_path: Path = Path(METADATA_PATH),
     backup_dir: Path = Path(BACKUP_DIR),
@@ -507,7 +582,6 @@ def configure_pam_service(
             else Path(spec.vendor_fallback_path)
         )
 
-    # Safety guardrail: never enable PAM if no keys are registered!
     if enabled:
         if not authfile_path.is_file() or not parse_u2f_keys(
             authfile_path.read_text(encoding="utf-8")
@@ -516,6 +590,14 @@ def configure_pam_service(
                 "Cannot enable Flipper Login before at least one Flipper Zero U2F key is registered."
             )
 
+    resolved_name = sanitize_pam_label(
+        device_name
+        or get_primary_device_name(
+            authfile_path=authfile_path,
+            metadata_path=metadata_path,
+        )
+    )
+
     meta = _load_metadata(metadata_path)
     created_overrides: List[str] = list(meta.get("created_overrides", []))
 
@@ -523,7 +605,6 @@ def configure_pam_service(
         source_path = etc_path
     elif vendor_path and vendor_path.is_file():
         if not enabled:
-            # Already clean (no /etc override exists)
             return inspect_service_state(spec, pam_etc_dir, pam_vendor_dir)
         source_path = vendor_path
         if service_id not in created_overrides:
@@ -541,10 +622,9 @@ def configure_pam_service(
         enabled=enabled,
         mode=mode,
         authfile_path=str(authfile_path),
+        device_name=resolved_name,
     )
 
-    # If disabling an override we created from /usr/lib/pam.d and it matches vendor file,
-    # remove the /etc/pam.d override cleanly.
     if (
         not enabled
         and service_id in created_overrides
@@ -568,8 +648,9 @@ def restore_all_pam_services(
     backup_dir: Path = Path(BACKUP_DIR),
     pam_etc_dir: Optional[Path] = None,
     pam_vendor_dir: Optional[Path] = None,
+    unplug_rule_path: Optional[Path] = Path(UNPLUG_LOCK_UDEV_RULE_PATH),
 ) -> List[str]:
-    """Safely remove Flipper Login from all managed PAM services."""
+    """Safely remove Flipper Login from all managed PAM services and remove unplug auto-lock."""
     restored: List[str] = []
     meta = _load_metadata(metadata_path)
     created_overrides: List[str] = list(meta.get("created_overrides", []))
@@ -610,6 +691,9 @@ def restore_all_pam_services(
             _atomic_write_text(etc_path, cleaned, mode=0o644)
         restored.append(spec.service_id)
 
+    if unplug_rule_path and unplug_rule_path.is_file():
+        unplug_rule_path.unlink(missing_ok=True)
+
     if metadata_path.parent.exists():
         meta["created_overrides"] = created_overrides
         _atomic_write_text(metadata_path, json.dumps(meta, indent=2) + "\n", mode=0o644)
@@ -626,6 +710,32 @@ def udev_rule_content() -> str:
 
 def install_udev_rule(rule_path: Path = Path(UDEV_RULE_PATH)) -> None:
     _atomic_write_text(rule_path, udev_rule_content(), mode=0o644)
+
+
+def unplug_lock_udev_rule_content(script_path: Path) -> str:
+    """Return a udev rule that locks Ubuntu sessions when Flipper Zero is unplugged."""
+    return (
+        "# Auto-lock Ubuntu sessions when Flipper Zero is unplugged (managed by Flipper Login)\n"
+        f'ACTION=="remove", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ENV{{PRODUCT}}=="483/574[01]/*", '
+        f'RUN+="/usr/bin/systemd-run --no-block --unit=flipper-login-unplug-lock /usr/bin/python3 {script_path}"\n'
+    )
+
+
+def configure_unplug_lock_rule(
+    enabled: bool,
+    script_path: Path,
+    rule_path: Path = Path(UNPLUG_LOCK_UDEV_RULE_PATH),
+) -> bool:
+    """Install or remove the udev rule that locks Ubuntu on Flipper Zero unplug."""
+    if enabled:
+        _atomic_write_text(rule_path, unplug_lock_udev_rule_content(script_path), mode=0o644)
+        return True
+    rule_path.unlink(missing_ok=True)
+    return False
+
+
+def is_unplug_lock_enabled(rule_path: Path = Path(UNPLUG_LOCK_UDEV_RULE_PATH)) -> bool:
+    return rule_path.is_file()
 
 
 def list_backups(backup_dir: Path = Path(BACKUP_DIR)) -> List[dict]:

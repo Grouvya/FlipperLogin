@@ -41,13 +41,14 @@
 
 ### Flexible & Cryptographically Secure Login
 - **Real FIDO U2F Cryptography**: Uses challenge-response ECDSA signatures (`pam_u2f`). Only public keys are stored in `/etc/flipper-login/u2f_keys`; your private key never leaves your Flipper Zero.
-- **Passwordless Mode (Default — `sufficient`)**: Press **OK** on your Flipper Zero to unlock Ubuntu. Unplug it or press **Back** on the Flipper to fall back immediately to your normal Ubuntu password.
-- **Optional Two-Factor Mode (`required`)**: Require both your Ubuntu password and pressing **OK** on your Flipper Zero.
+- **Standalone Flipper-Only Mode (Default — No Password Fallback)**: Makes your Flipper Zero the exclusive unlock key! If your Flipper Zero is unplugged, Ubuntu will **not** return to a password prompt — instead, it asks: `Plug in <Your Flipper Name> to unlock (open Apps -> USB -> U2F, then press Enter)`.
+- **Lock Screen on Unplug**: Optional udev hook that automatically locks Ubuntu 2.5 seconds after unplugging your Flipper Zero (debounced so switching between Normal USB and U2F mode never false-locks).
+- **Optional Password Fallback (`sufficient`) & Two-Factor (`required`) Modes**: Switch modes anytime from the Authentication Mode dropdown.
 - **Per-Service Toggles**:
   - **Desktop Login & Lock Screen (GDM)** *(Recommended)*
   - **Terminal `sudo` Commands**
   - **GUI Admin Prompts (`polkit-1`)** *(including Ubuntu 26.04 `/usr/lib/pam.d/polkit-1`)*
-  - **Console / TTY Login (`login`)**
+  - **Console / TTY Login (`login`)** *(keep OFF for `Ctrl+Alt+F3` emergency recovery)*
 - **Multiple Backup Keys**: Register multiple Flipper Zeros or backup FIDO U2F keys for the same Ubuntu account.
 
 ### Lockout Protection & Recovery
@@ -61,10 +62,10 @@
 ## Installation
 
 ### Method 1: Ubuntu `.deb` Package (Recommended)
-Download the latest `flipper-login_1.0.1_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
+Download the latest `flipper-login_1.1.0_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
 
 ```bash
-sudo apt install ./flipper-login_1.0.1_all.deb
+sudo apt install ./flipper-login_1.1.0_all.deb
 ```
 
 ### Method 2: Snap Store
@@ -102,11 +103,11 @@ Or add it to your Ubuntu application menu:
 ```bash
 # Build native .deb package
 ./build_linux.sh
-sudo apt install ./flipper-login_1.0.1_all.deb
+sudo apt install ./flipper-login_1.1.0_all.deb
 
 # Build .snap package
 snapcraft pack
-sudo snap install --dangerous ./flipper-login_1.0.1_amd64.snap
+sudo snap install --dangerous ./flipper-login_1.1.0_amd64.snap
 ```
 
 ---

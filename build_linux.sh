@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="flipper-login"
-VERSION="1.0.1"
+VERSION="1.1.0"
 APP_DIR="AppDir"
 DEB_DIR="$(mktemp -d /tmp/${APP_NAME}-deb.XXXXXX)"
 trap 'rm -rf "${DEB_DIR}"' EXIT
@@ -24,6 +24,7 @@ cp assets/flipper-login.svg "${APP_DIR}/usr/lib/${APP_NAME}/assets/"
 rm -rf "${APP_DIR}/usr/lib/${APP_NAME}/flipper_login/__pycache__"
 chmod 755 "${APP_DIR}/usr/lib/${APP_NAME}/flipper_login.py"
 chmod 755 "${APP_DIR}/usr/lib/${APP_NAME}/flipper_login/helper.py"
+chmod 755 "${APP_DIR}/usr/lib/${APP_NAME}/flipper_login/unplug_lock.py"
 
 cat <<'EOF' > "${APP_DIR}/usr/bin/flipper-login"
 #!/bin/sh
@@ -173,6 +174,7 @@ for f in flipper_login/*.py; do
     install -Dm644 "$f" "${DEB_DIR}/usr/lib/${APP_NAME}/$f"
 done
 chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/helper.py"
+chmod 755 "${DEB_DIR}/usr/lib/${APP_NAME}/flipper_login/unplug_lock.py"
 install -Dm644 assets/flipper-login.svg "${DEB_DIR}/usr/lib/${APP_NAME}/assets/flipper-login.svg"
 
 cat <<'EOF' > "${DEB_DIR}/usr/bin/flipper-login"

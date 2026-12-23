@@ -1,6 +1,6 @@
 name: flipper-login
 base: core24
-version: '1.0.1'
+version: '1.1.0'
 title: Flipper Login
 summary: Log in to Ubuntu with your Flipper Zero instead of typing a password
 description: |
@@ -9,9 +9,11 @@ description: |
   FIDO U2F app and Linux PAM (pam_u2f).
 
   Features:
+  - Standalone Flipper-Only mode (no password fallback — unplugging prompts to plug in your named Flipper Zero to unlock)
+  - Optional Lock Screen on Unplug (auto-locks Ubuntu when Flipper Zero is disconnected, debounced so switching to U2F never false-locks)
   - Live Flipper Zero USB & FIDO U2F HID detection (no custom firmware needed)
   - Guided Flipper Zero U2F key registration wizard
-  - Passwordless (Flipper OR password fallback) and Two-Factor (2FA) modes
+  - Flipper Only (Standalone), Password Fallback, and Two-Factor (2FA) modes
   - Support for Desktop Login & Lock Screen (GDM), sudo, Polkit, and TTY
   - Live cryptographic PAM authentication test before locking your screen
   - Automatic PAM backups, lockout guardrails, and one-click recovery

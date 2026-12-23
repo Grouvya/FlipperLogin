@@ -1,6 +1,6 @@
-"""Flipper Login — Passwordless Ubuntu authentication using Flipper Zero U2F + PAM."""
+"""Flipper Login — Standalone & Passwordless Ubuntu authentication using Flipper Zero U2F + PAM."""
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 APP_ID = "io.github.flipperlogin.App"
 APP_NAME = "Flipper Login"
@@ -11,6 +11,7 @@ AUTHFILE_PATH = "/etc/flipper-login/u2f_keys"
 METADATA_PATH = "/etc/flipper-login/metadata.json"
 BACKUP_DIR = "/var/backups/flipper-login"
 UDEV_RULE_PATH = "/etc/udev/rules.d/70-flipper-u2f.rules"
+UNPLUG_LOCK_UDEV_RULE_PATH = "/etc/udev/rules.d/71-flipper-lock-on-unplug.rules"
 
 # Fixed PAM U2F origin/appid so host renames never invalidate registered keys
 PAM_U2F_ORIGIN = "pam://flipper-login"

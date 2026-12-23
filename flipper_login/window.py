@@ -16,8 +16,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from . import APP_NAME, __version__
 from .backend import FlipperLoginBackend, SystemSnapshot
 from .dialogs import PamInspectorDialog, RegisterKeyDialog, TestAuthDialog
-from .pam_config import PAM_SERVICES, AuthMode, KeyRecord
+from .pam_config import (
+    PAM_SERVICES,
+    AuthMode,
+    KeyRecord,
+    format_unplug_prompt,
+)
 from .usb_monitor import DeviceMode, FlipperStatus
+
+MODE_ORDER = (AuthMode.STANDALONE, AuthMode.SUFFICIENT, AuthMode.REQUIRED)
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
@@ -40,7 +47,8 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
         # Pending PAM form state so toggling multiple switches only needs ONE pkexec prompt
         self._pending_services: Dict[str, bool] = {}
-        self._pending_mode: AuthMode = AuthMode.SUFFICIENT
+        self._pending_mode: AuthMode = AuthMode.STANDALONE
+        self._pending_lock_on_unplug: bool = False
         self._service_rows: Dict[str, Adw.SwitchRow] = {}
         self._key_rows: list[Gtk.Widget] = []
 
@@ -290,18 +298,40 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         # Auth mode combo
         mode_model = Gtk.StringList.new(
             [
-                "Passwordless",
+                "Flipper Only",
+                "Password Fallback",
                 "Two-Factor (2FA)",
             ]
         )
         self._mode_row = Adw.ComboRow(
             title="Authentication Mode",
-            subtitle="Flipper unlocks alone; password remains a fallback.",
+            subtitle="Standalone: unplugging asks for your Flipper Zero instead of falling back to password.",
             model=mode_model,
             use_markup=False,
         )
         self._mode_row.connect("notify::selected", self._on_mode_changed)
         self._services_group.add(self._mode_row)
+
+        # Live preview of the exact lock-screen prompt shown when Flipper is unplugged
+        self._prompt_preview_row = Adw.ActionRow(
+            title="Unplugged Lock Screen Prompt",
+            subtitle="",
+            use_markup=False,
+        )
+        self._prompt_preview_row.set_subtitle_lines(2)
+        self._prompt_preview_row.add_prefix(
+            Gtk.Image.new_from_icon_name("dialog-information-symbolic")
+        )
+        self._services_group.add(self._prompt_preview_row)
+
+        # Auto-lock on Flipper unplug toggle
+        self._unplug_lock_row = Adw.SwitchRow(
+            title="Lock Screen on Unplug",
+            subtitle="Automatically locks Ubuntu 2.5s after unplugging your Flipper Zero.",
+            use_markup=False,
+        )
+        self._unplug_lock_row.connect("notify::active", self._on_unplug_lock_toggled)
+        self._services_group.add(self._unplug_lock_row)
 
         # Service switches
         for spec in PAM_SERVICES:
@@ -336,15 +366,19 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
         tips = [
             (
-                "Password fallback stays active",
-                "In Passwordless mode, unplugging your Flipper Zero or pressing Back on it immediately falls back to your normal Ubuntu password.",
+                "Standalone Flipper-Only Mode (No Password Fallback)",
+                "When Flipper Only mode is active, unplugging your Flipper Zero will NOT fall back to password. Ubuntu asks you to plug in your named Flipper Zero and open Apps → USB → U2F to unlock.",
+            ),
+            (
+                "Emergency TTY Recovery",
+                "Keep Console / TTY Login turned OFF so you can always press Ctrl+Alt+F3, sign in with your Ubuntu password, and run 'sudo flipper-login-restore' if you ever misplace your Flipper Zero.",
             ),
             (
                 "GNOME Login Keyring prompt",
                 "When logging in without typing your password, Ubuntu's GNOME Keyring cannot auto-unlock with your password, so GNOME may prompt once after login for your keyring password.",
             ),
             (
-                "Multi-user safe (nouserok)",
+                "Multi-user safe",
                 "Other Ubuntu accounts without a registered Flipper Zero are completely unaffected and keep using passwords normally.",
             ),
         ]
@@ -396,6 +430,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         snap = self._backend.get_snapshot()
         self._snapshot = snap
         self._pending_mode = snap.active_mode
+        self._pending_lock_on_unplug = snap.lock_on_unplug
         self._pending_services = {
             sid: st.enabled for sid, st in snap.services.items()
         }
@@ -434,8 +469,15 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
             # Services section
             can_configure = snap.prerequisites_ready and bool(snap.keys) and not self._busy
-            self._mode_row.set_selected(0 if self._pending_mode == AuthMode.SUFFICIENT else 1)
+            self._mode_row.set_selected(MODE_ORDER.index(self._pending_mode))
             self._mode_row.set_sensitive(can_configure)
+            self._update_mode_descriptions(snap.primary_device_name)
+
+            self._unplug_lock_row.set_active(self._pending_lock_on_unplug)
+            self._unplug_lock_row.set_sensitive(can_configure)
+            self._unplug_lock_row.set_subtitle(
+                f"Automatically locks Ubuntu 2.5s after unplugging {snap.primary_device_name}."
+            )
 
             any_enabled = False
             for spec in PAM_SERVICES:
@@ -543,14 +585,33 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         row.add_suffix(del_btn)
         return row
 
+    def _update_mode_descriptions(self, device_name: str) -> None:
+        if self._pending_mode == AuthMode.STANDALONE:
+            self._mode_row.set_subtitle(
+                f"Standalone: no password fallback — asks to plug in {device_name} when unplugged."
+            )
+            self._prompt_preview_row.set_subtitle(format_unplug_prompt(device_name))
+            self._prompt_preview_row.set_visible(True)
+        elif self._pending_mode == AuthMode.SUFFICIENT:
+            self._mode_row.set_subtitle(
+                f"Press OK on {device_name} to unlock; falls back to Ubuntu password when unplugged."
+            )
+            self._prompt_preview_row.set_visible(False)
+        else:
+            self._mode_row.set_subtitle(
+                f"Two-Factor: requires both your Ubuntu password and pressing OK on {device_name}."
+            )
+            self._prompt_preview_row.set_visible(False)
+
     def _has_pending_changes(self) -> bool:
         if self._snapshot is None:
             return False
         any_target_enabled = any(self._pending_services.values())
         if any_target_enabled and self._pending_mode != self._snapshot.active_mode:
-            # Mode change matters when at least one service will be enabled
             if any(st.enabled for st in self._snapshot.services.values()):
                 return True
+        if self._pending_lock_on_unplug != self._snapshot.lock_on_unplug:
+            return True
         for sid, st in self._snapshot.services.items():
             if self._pending_services.get(sid, False) != st.enabled:
                 return True
@@ -681,17 +742,16 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
     def _on_mode_changed(self, combo: Adw.ComboRow, _pspec) -> None:
         if self._updating_ui:
             return
-        self._pending_mode = (
-            AuthMode.SUFFICIENT if combo.get_selected() == 0 else AuthMode.REQUIRED
-        )
-        if self._pending_mode == AuthMode.SUFFICIENT:
-            combo.set_subtitle(
-                "Passwordless lets you log in with Flipper alone; your password still works as fallback."
-            )
-        else:
-            combo.set_subtitle(
-                "Two-Factor requires BOTH your Ubuntu password and pressing OK on your Flipper Zero."
-            )
+        idx = combo.get_selected()
+        self._pending_mode = MODE_ORDER[idx] if 0 <= idx < len(MODE_ORDER) else AuthMode.STANDALONE
+        device_name = self._snapshot.primary_device_name if self._snapshot else "Flipper Zero"
+        self._update_mode_descriptions(device_name)
+        self._update_dirty_bar()
+
+    def _on_unplug_lock_toggled(self, row: Adw.SwitchRow, _pspec) -> None:
+        if self._updating_ui:
+            return
+        self._pending_lock_on_unplug = row.get_active()
         self._update_dirty_bar()
 
     def _on_service_toggled(self, row: Adw.SwitchRow, _pspec, service_id: str) -> None:
@@ -706,19 +766,73 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
     def _on_apply_changes(self, *_args) -> None:
         if self._busy or self._snapshot is None:
             return
+        any_enabled = any(
+            enabled
+            for sid, enabled in self._pending_services.items()
+            if self._snapshot.services[sid].available
+        )
+        # Confirm once when activating Standalone Flipper-Only mode (disables password fallback)
+        if (
+            any_enabled
+            and self._pending_mode == AuthMode.STANDALONE
+            and (
+                self._snapshot.active_mode != AuthMode.STANDALONE
+                or not any(st.enabled for st in self._snapshot.services.values())
+            )
+        ):
+            dev = self._snapshot.primary_device_name
+            tty_warn = (
+                "\n\nWARNING: Console / TTY Login is also enabled — keep a backup Flipper key registered!"
+                if self._pending_services.get("login")
+                else "\n\nTip: Console / TTY Login is kept OFF so Ctrl+Alt+F3 emergency recovery remains available."
+            )
+            dlg = Adw.MessageDialog(
+                transient_for=self,
+                heading="Enable Standalone Flipper-Only Login?",
+                body=(
+                    f"Password fallback will be disabled on the enabled Ubuntu services for "
+                    f"'{self._snapshot.username}'.\n\n"
+                    f"When '{dev}' is unplugged, Ubuntu will ask you to plug in '{dev}' "
+                    f"to unlock instead of returning to a password prompt.{tty_warn}"
+                ),
+            )
+            dlg.add_response("cancel", "Cancel")
+            dlg.add_response("apply", "Enable Standalone Mode")
+            dlg.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+            dlg.set_default_response("apply")
+            dlg.connect("response", self._on_confirm_apply_standalone)
+            dlg.present()
+            return
+
+        self._commit_pam_changes()
+
+    def _on_confirm_apply_standalone(self, _dlg, response: str) -> None:
+        if response == "apply":
+            self._commit_pam_changes()
+
+    def _commit_pam_changes(self) -> None:
+        if self._busy or self._snapshot is None:
+            return
         services_to_apply = {
             sid: enabled
             for sid, enabled in self._pending_services.items()
             if self._snapshot.services[sid].available
         }
         mode = self._pending_mode
+        device_name = self._snapshot.primary_device_name
+        lock_on_unplug = self._pending_lock_on_unplug
         self._busy = True
         self._apply_btn.set_sensitive(False)
         self._apply_btn.set_label("Applying...")
 
         def worker() -> None:
             try:
-                self._backend.apply_pam_settings(services_to_apply, mode)
+                self._backend.apply_pam_settings(
+                    services_to_apply,
+                    mode,
+                    device_name=device_name,
+                    lock_on_unplug=lock_on_unplug,
+                )
                 GLib.idle_add(self._on_apply_done, None)
             except Exception as exc:
                 GLib.idle_add(self._on_apply_done, str(exc))

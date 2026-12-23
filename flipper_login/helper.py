@@ -7,8 +7,8 @@ operations:
   - add-key:      save a registered U2F public key to /etc/flipper-login/u2f_keys
   - remove-key:   delete a registered U2F public key
   - register-key: run pamu2fcfg as root (fallback if hidraw uaccess isn't active yet)
-  - apply-pam:    enable/disable Flipper Login on selected PAM services with backup
-  - restore-all:  remove Flipper Login from all PAM services safely
+  - apply-pam:    enable/disable Flipper Login on selected PAM services + unplug auto-lock
+  - restore-all:  remove Flipper Login from all PAM services and unplug auto-lock safely
   - test-auth:    run a live cryptographic PAM authentication test via libpam.so.0
 """
 
@@ -32,7 +32,6 @@ if _PACKAGE_PARENT not in sys.path:
 from flipper_login import (
     AUTHFILE_PATH,
     PAM_U2F_APPID,
-    PAM_U2F_CUE_PROMPT,
     PAM_U2F_ORIGIN,
 )
 from flipper_login.pam_config import (
@@ -40,6 +39,9 @@ from flipper_login.pam_config import (
     AuthMode,
     add_user_key,
     configure_pam_service,
+    configure_unplug_lock_rule,
+    format_cue_prompt,
+    get_primary_device_name,
     install_udev_rule,
     load_user_keys,
     parse_pamu2fcfg_output,
@@ -47,6 +49,8 @@ from flipper_login.pam_config import (
     restore_all_pam_services,
     serialize_service_state,
 )
+
+UNPLUG_LOCK_SCRIPT = Path(__file__).resolve().parent / "unplug_lock.py"
 
 
 def _require_root() -> None:
@@ -60,6 +64,11 @@ def _validate_username(username: str) -> str:
     except KeyError as exc:
         raise ValueError(f"Unknown system user: {username}") from exc
     return username
+
+
+def _reload_udev() -> None:
+    subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
+    subprocess.run(["udevadm", "trigger", "--subsystem-match=hidraw"], check=False)
 
 
 def cmd_install_deps(_args: argparse.Namespace) -> dict:
@@ -88,16 +97,14 @@ def cmd_install_deps(_args: argparse.Namespace) -> dict:
         raise RuntimeError(f"apt-get install failed:\n{install.stderr.strip()}")
 
     install_udev_rule()
-    subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
-    subprocess.run(["udevadm", "trigger", "--subsystem-match=hidraw"], check=False)
+    _reload_udev()
     return {"ok": True, "message": "Installed libpam-u2f, pamu2fcfg, and Flipper Zero udev rule."}
 
 
 def cmd_install_udev(_args: argparse.Namespace) -> dict:
     _require_root()
     install_udev_rule()
-    subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
-    subprocess.run(["udevadm", "trigger", "--subsystem-match=hidraw"], check=False)
+    _reload_udev()
     return {"ok": True, "message": "Installed and reloaded Flipper Zero udev rule."}
 
 
@@ -157,11 +164,10 @@ def cmd_remove_key(args: argparse.Namespace) -> dict:
     username = _validate_username(args.user)
     removed = remove_user_key(username=username, key_id=args.key_id)
     remaining = load_user_keys(username)
-    # If the user just deleted their very last key, automatically disable managed PAM blocks
-    # so no required/2FA rule can ever linger without keys.
     auto_disabled: list[str] = []
     if removed and not remaining:
         auto_disabled = restore_all_pam_services()
+        _reload_udev()
     return {
         "ok": True,
         "removed": removed,
@@ -177,7 +183,9 @@ def cmd_apply_pam(args: argparse.Namespace) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("services_json must be a JSON object mapping service_id -> bool.")
 
+    device_name = args.device_name or get_primary_device_name()
     results = {}
+    any_enabled = False
     for service_id, enabled in payload.items():
         if service_id not in PAM_SERVICES_BY_ID:
             raise ValueError(f"Unknown PAM service: {service_id}")
@@ -185,15 +193,30 @@ def cmd_apply_pam(args: argparse.Namespace) -> dict:
             service_id=service_id,
             enabled=bool(enabled),
             mode=mode,
+            device_name=device_name,
         )
+        if state.enabled:
+            any_enabled = True
         results[service_id] = serialize_service_state(state)
 
-    return {"ok": True, "mode": mode.value, "services": results}
+    # Only allow unplug auto-lock when at least one PAM service is enabled
+    want_unplug_lock = bool(args.lock_on_unplug) and any_enabled
+    configure_unplug_lock_rule(enabled=want_unplug_lock, script_path=UNPLUG_LOCK_SCRIPT)
+    _reload_udev()
+
+    return {
+        "ok": True,
+        "mode": mode.value,
+        "device_name": device_name,
+        "lock_on_unplug": want_unplug_lock,
+        "services": results,
+    }
 
 
 def cmd_restore_all(_args: argparse.Namespace) -> dict:
     _require_root()
     restored = restore_all_pam_services()
+    _reload_udev()
     return {"ok": True, "restored": restored}
 
 
@@ -201,11 +224,12 @@ def _run_libpam_u2f_test(username: str) -> tuple[bool, int, str, list[str]]:
     """Run a real PAM auth cycle against pam_u2f.so using a temporary test PAM service."""
     test_service_name = "flipper-login-test"
     test_pam_path = Path(f"/etc/pam.d/{test_service_name}")
+    cue_prompt = format_cue_prompt(get_primary_device_name(username))
     pam_rule = (
         "#%PAM-1.0\n"
         f"auth required pam_u2f.so authfile={AUTHFILE_PATH} "
         f"origin={PAM_U2F_ORIGIN} appid={PAM_U2F_APPID} "
-        f"cue [cue_prompt={PAM_U2F_CUE_PROMPT}]\n"
+        f"cue [cue_prompt={cue_prompt}]\n"
     )
 
     messages: list[str] = []
@@ -316,9 +340,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rem.add_argument("--user", required=True)
     p_rem.add_argument("--key-id", required=True)
 
-    p_pam = sub.add_parser("apply-pam", help="Apply PAM service toggles")
+    p_pam = sub.add_parser("apply-pam", help="Apply PAM service toggles and unplug auto-lock")
     p_pam.add_argument("--mode", choices=[m.value for m in AuthMode], required=True)
     p_pam.add_argument("--services-json", required=True)
+    p_pam.add_argument("--device-name", default="")
+    p_pam.add_argument("--lock-on-unplug", action="store_true", default=False)
 
     sub.add_parser("restore-all", help="Remove Flipper Login from all PAM services")
 
