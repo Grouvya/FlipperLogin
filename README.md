@@ -62,10 +62,10 @@
 ## Installation
 
 ### Method 1: Ubuntu `.deb` Package (Recommended)
-Download the latest `flipper-login_1.1.2_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
+Download the latest `flipper-login_1.2.0_all.deb` from [GitHub Releases](https://github.com/Grouvya/FlipperLogin/releases) and install it with `apt` (automatically installs `libpam-u2f`, `pamu2fcfg`, the Flipper Zero udev rule, and App Menu + Desktop shortcuts):
 
 ```bash
-sudo apt install ./flipper-login_1.1.2_all.deb
+sudo apt install ./flipper-login_1.2.0_all.deb
 ```
 
 ### Method 2: Snap Store
@@ -103,11 +103,11 @@ Or add it to your Ubuntu application menu:
 ```bash
 # Build native .deb package
 ./build_linux.sh
-sudo apt install ./flipper-login_1.1.2_all.deb
+sudo apt install ./flipper-login_1.2.0_all.deb
 
 # Build .snap package
 snapcraft pack
-sudo snap install --dangerous ./flipper-login_1.1.2_amd64.snap
+sudo snap install --dangerous ./flipper-login_1.2.0_amd64.snap
 
 # Build Flatpak locally (manifest & AppStream metainfo in flatpak/)
 flatpak-builder --user --install --force-clean build-dir flatpak/io.github.grouvya.FlipperLogin.yml
@@ -119,11 +119,12 @@ flatpak-builder --user --install --force-clean build-dir flatpak/io.github.grouv
 
 ## GNOME Shell Extension (GNOME 46–50)
 
-Flipper Login includes a companion **GNOME Shell top-bar extension** (`flipper-login@grouvya.github.io`) with:
-- Live top-bar Flipper Zero status indicator (Green **U2F Ready**, Orange **Open U2F**, Gray **Disconnected**)
-- Dropdown readout of active Ubuntu PAM mode, registered keys, and protected services
-- One-click **Lock Screen Now**, **Lock Screen on Unplug** toggle (debounced 3s, works directly in GNOME Shell), and **Open Flipper Login App** launcher
-- Native Libadwaita preferences dialog (status text toggle, notifications, hide when offline, poll interval)
+Flipper Login includes a full-featured **GNOME Shell top-bar extension** (`flipper-login@grouvya.github.io`) with complete app parity and real-time bidirectional settings sync:
+- **Live Top-Bar Indicator**: Green **U2F Ready**, Orange **Open U2F**, Gray **Disconnected** (plus optional status text)
+- **Full PAM Control**: Switch between **Flipper Only (Standalone)**, **Password Fallback**, and **Two-Factor (2FA)** modes and toggle **GDM**, **`sudo`**, **Polkit**, and **TTY** right from the top bar
+- **Key Management & Testing**: Register new Flipper Zero keys, remove keys (with 2-click confirmation), and run live cryptographic **PAM Test** directly from the menu
+- **Lock Controls & Recovery**: Toggle **Lock on Unplug** (both System udev and GNOME Session), **Lock Screen Now**, **Install U2F Support**, **Copy Polkit Fix**, **Copy Recovery Command**, and **Restore Default Ubuntu Login**
+- **Real-Time Bidirectional Sync**: Theme, top-bar visibility, notifications, unplug auto-lock, polling interval, PAM services, and keys stay live-synchronized between the desktop app and GNOME extension via `~/.config/flipper-login/settings.json` + GSettings
 
 Install it locally:
 ```bash

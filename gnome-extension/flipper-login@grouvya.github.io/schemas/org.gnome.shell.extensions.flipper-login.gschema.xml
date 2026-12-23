@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="flipper-login">
   <schema id="org.gnome.shell.extensions.flipper-login" path="/org/gnome/shell/extensions/flipper-login/">
+    <key name="theme" type="s">
+      <default>'system'</default>
+      <summary>Flipper Login app theme</summary>
+      <description>Appearance mode shared with the Flipper Login desktop app: system, light, or dark.</description>
+    </key>
     <key name="show-status-label" type="b">
       <default>false</default>
       <summary>Show status text in top bar</summary>
@@ -14,7 +19,7 @@
     <key name="session-unplug-lock" type="b">
       <default>false</default>
       <summary>Lock GNOME session when Flipper Zero is unplugged</summary>
-      <description>Automatically lock the GNOME screen 2.5 seconds after unplugging your Flipper Zero (debounced so switching to U2F mode never false-locks).</description>
+      <description>Automatically lock the GNOME screen 4 seconds after unplugging your Flipper Zero (debounced so switching to U2F mode never false-locks).</description>
     </key>
     <key name="hide-when-disconnected" type="b">
       <default>false</default>
@@ -25,7 +30,7 @@
       <default>2</default>
       <range min="1" max="10"/>
       <summary>USB polling interval (seconds)</summary>
-      <description>How often to inspect sysfs for Flipper Zero USB and U2F status.</description>
+      <description>How often to inspect sysfs for Flipper Zero USB and U2F status (shared with desktop app).</description>
     </key>
   </schema>
 </schemalist>

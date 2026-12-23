@@ -1,25 +1,58 @@
 // Libadwaita preferences window for Flipper Login GNOME Shell Extension (GNOME 46–50)
+// Synced bidirectionally with the Flipper Login desktop app (~/.config/flipper-login/settings.json).
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {saveSharedSettingsJson} from './detector.js';
+
+const THEMES = ['system', 'light', 'dark'];
 
 export default class FlipperLoginPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+
+        const syncJson = () => {
+            saveSharedSettingsJson({
+                theme: settings.get_string('theme'),
+                show_status_label: settings.get_boolean('show-status-label'),
+                hide_when_disconnected: settings.get_boolean('hide-when-disconnected'),
+                notify_on_change: settings.get_boolean('notify-on-change'),
+                session_unplug_lock: settings.get_boolean('session-unplug-lock'),
+                poll_interval: settings.get_int('poll-interval'),
+            });
+        };
 
         const page = new Adw.PreferencesPage({
             title: 'Flipper Login',
             icon_name: 'security-high-symbolic',
         });
 
-        // Appearance group
+        // Appearance group (synced with Desktop App)
         const appearanceGroup = new Adw.PreferencesGroup({
-            title: 'Top Bar Indicator',
-            description: 'Customize how Flipper Login appears in the GNOME top bar.',
+            title: 'Appearance & Top Bar',
+            description: 'Automatically synchronized with the Flipper Login desktop app.',
         });
+
+        const themeModel = Gtk.StringList.new(['System', 'Light', 'Dark']);
+        const themeRow = new Adw.ComboRow({
+            title: 'App Theme',
+            subtitle: 'Synced with the Flipper Login GTK4 desktop app.',
+            model: themeModel,
+        });
+        const currentThemeIdx = Math.max(0, THEMES.indexOf(settings.get_string('theme')));
+        themeRow.set_selected(currentThemeIdx);
+        themeRow.connect('notify::selected', () => {
+            const idx = themeRow.get_selected();
+            const val = THEMES[idx] || 'system';
+            if (settings.get_string('theme') !== val) {
+                settings.set_string('theme', val);
+                syncJson();
+            }
+        });
+        appearanceGroup.add(themeRow);
 
         const showLabelRow = new Adw.SwitchRow({
             title: 'Show Status Text',
@@ -37,7 +70,7 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
 
         const pollRow = new Adw.SpinRow({
             title: 'USB Check Interval (Seconds)',
-            subtitle: 'How frequently to check sysfs for Flipper Zero connection changes.',
+            subtitle: 'How frequently both the extension and app poll Flipper Zero USB status.',
             adjustment: new Gtk.Adjustment({
                 lower: 1,
                 upper: 10,
@@ -58,8 +91,8 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
         });
 
         const unplugLockRow = new Adw.SwitchRow({
-            title: 'Lock Screen on Unplug',
-            subtitle: 'Lock the GNOME session 3 seconds after unplugging your Flipper Zero (safe while switching to U2F mode).',
+            title: 'Lock Screen on Unplug (GNOME Session)',
+            subtitle: 'Lock the GNOME session 4 seconds after unplugging your Flipper Zero (debounced).',
         });
         settings.bind('session-unplug-lock', unplugLockRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         behaviorGroup.add(unplugLockRow);
@@ -73,5 +106,17 @@ export default class FlipperLoginPreferences extends ExtensionPreferences {
 
         page.add(behaviorGroup);
         window.add(page);
+
+        // Mirror every GSettings change to shared JSON so the GTK4 app updates immediately
+        for (const key of [
+            'theme',
+            'show-status-label',
+            'hide-when-disconnected',
+            'notify-on-change',
+            'session-unplug-lock',
+            'poll-interval',
+        ]) {
+            settings.connect(`changed::${key}`, syncJson);
+        }
     }
 }

@@ -23,6 +23,12 @@ from .pam_config import (
     format_unplug_prompt,
 )
 from .usb_monitor import DeviceMode, FlipperStatus
+from .user_settings import (
+    UserSettings,
+    load_user_settings,
+    save_user_settings,
+    settings_mtime_ns,
+)
 
 MODE_ORDER = (AuthMode.STANDALONE, AuthMode.SUFFICIENT, AuthMode.REQUIRED)
 
@@ -51,10 +57,16 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         self._pending_lock_on_unplug: bool = False
         self._service_rows: Dict[str, Adw.SwitchRow] = {}
         self._key_rows: list[Gtk.Widget] = []
+        self._user_settings: UserSettings = load_user_settings()
+        self._last_settings_mtime: int = settings_mtime_ns()
+        self._last_sys_signature: Optional[tuple] = None
+        self._poll_id: int = 0
 
         self._build_ui()
+        self._apply_theme_choice(self._user_settings.theme, persist=False)
+        self._render_user_settings()
         self._refresh_full()
-        self._poll_id = GLib.timeout_add(1500, self._poll_usb_status)
+        self._restart_poll_timer()
         self.connect("close-request", self._on_close)
 
     def _on_close(self, *_args) -> bool:
@@ -103,11 +115,13 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         self._add_action("inspect-pam", self._on_inspect_pam)
         self._add_action("copy-recovery", self._on_copy_recovery)
         self._add_action("about", self._on_about)
-        theme_action = Gio.SimpleAction.new_stateful(
-            "theme", GLib.VariantType.new("s"), GLib.Variant.new_string("system")
+        self._theme_action = Gio.SimpleAction.new_stateful(
+            "theme",
+            GLib.VariantType.new("s"),
+            GLib.Variant.new_string(self._user_settings.theme),
         )
-        theme_action.connect("activate", self._on_theme_selected)
-        self.add_action(theme_action)
+        self._theme_action.connect("activate", self._on_theme_selected)
+        self.add_action(self._theme_action)
 
         # Scrollable main content
         scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
@@ -126,6 +140,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         main_box.append(self._build_polkit_fix_banner())
         main_box.append(self._build_keys_group())
         main_box.append(self._build_services_group())
+        main_box.append(self._build_extension_sync_group())
         main_box.append(self._build_safety_group())
 
         clamp.set_child(main_box)
@@ -384,6 +399,61 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
         return self._services_group
 
+    def _build_extension_sync_group(self) -> Gtk.Widget:
+        group = Adw.PreferencesGroup(
+            title=GLib.markup_escape_text("3. GNOME Extension & Synced Preferences"),
+            description="Changes here sync live with the Flipper Login GNOME Shell top-bar extension.",
+        )
+
+        self._ext_show_label_row = Adw.SwitchRow(
+            title="Show Top-Bar Status Text",
+            subtitle="Display U2F Ready / Open U2F / Offline next to the GNOME top-bar icon.",
+            use_markup=False,
+        )
+        self._ext_show_label_row.connect("notify::active", self._on_user_pref_changed)
+        group.add(self._ext_show_label_row)
+
+        self._ext_hide_offline_row = Adw.SwitchRow(
+            title="Hide Top-Bar Icon When Disconnected",
+            subtitle="Only show the GNOME top-bar indicator while your Flipper Zero is plugged in.",
+            use_markup=False,
+        )
+        self._ext_hide_offline_row.connect("notify::active", self._on_user_pref_changed)
+        group.add(self._ext_hide_offline_row)
+
+        self._ext_notify_row = Adw.SwitchRow(
+            title="Desktop Notifications",
+            subtitle="Notify when your Flipper Zero enters U2F mode or disconnects.",
+            use_markup=False,
+        )
+        self._ext_notify_row.connect("notify::active", self._on_user_pref_changed)
+        group.add(self._ext_notify_row)
+
+        self._ext_session_lock_row = Adw.SwitchRow(
+            title="Lock Screen on Unplug (GNOME Session)",
+            subtitle="Lock the GNOME session directly from the extension 4s after unplugging.",
+            use_markup=False,
+        )
+        self._ext_session_lock_row.connect("notify::active", self._on_user_pref_changed)
+        group.add(self._ext_session_lock_row)
+
+        self._ext_poll_row = Adw.SpinRow(
+            title="USB Check Interval (Seconds)",
+            subtitle="Shared polling interval for both this app and the GNOME extension.",
+            adjustment=Gtk.Adjustment(
+                lower=1,
+                upper=10,
+                step_increment=1,
+                page_increment=1,
+                value=self._user_settings.poll_interval,
+            ),
+            use_markup=False,
+        )
+        self._ext_poll_row.connect("notify::value", self._on_user_pref_changed)
+        group.add(self._ext_poll_row)
+
+        return group
+
     def _build_safety_group(self) -> Gtk.Widget:
         group = Adw.PreferencesGroup(
             title=GLib.markup_escape_text("Safety & Recovery"),
@@ -451,18 +521,94 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
     # ── State Sync & Live USB Polling ──────────────────────────────────────
 
-    def _poll_usb_status(self) -> bool:
-        if self._snapshot is not None:
-            from .usb_monitor import detect_flipper
+    def _restart_poll_timer(self) -> None:
+        if self._poll_id:
+            GLib.source_remove(self._poll_id)
+            self._poll_id = 0
+        interval_ms = max(1000, min(10000, int(self._user_settings.poll_interval) * 1000))
+        self._poll_id = GLib.timeout_add(interval_ms, self._poll_usb_status)
 
-            flipper = detect_flipper()
-            self._snapshot.flipper = flipper
-            self._render_hero(flipper)
+    def _compute_sys_signature(self, snap: SystemSnapshot) -> tuple:
+        return (
+            snap.prerequisites_ready,
+            snap.polkit_needs_fix,
+            snap.active_mode,
+            snap.lock_on_unplug,
+            tuple((k.key_id, k.label) for k in snap.keys),
+            tuple((sid, st.enabled, st.mode) for sid, st in sorted(snap.services.items())),
+        )
+
+    def _render_user_settings(self) -> None:
+        self._updating_ui = True
+        try:
+            s = self._user_settings
+            self._ext_show_label_row.set_active(s.show_status_label)
+            self._ext_hide_offline_row.set_active(s.hide_when_disconnected)
+            self._ext_notify_row.set_active(s.notify_on_change)
+            self._ext_session_lock_row.set_active(s.session_unplug_lock)
+            self._ext_poll_row.set_value(s.poll_interval)
+        finally:
+            self._updating_ui = False
+
+    def _on_user_pref_changed(self, *_args) -> None:
+        if self._updating_ui:
+            return
+        old_poll = self._user_settings.poll_interval
+        self._user_settings = save_user_settings(
+            UserSettings(
+                theme=self._user_settings.theme,
+                show_status_label=self._ext_show_label_row.get_active(),
+                hide_when_disconnected=self._ext_hide_offline_row.get_active(),
+                notify_on_change=self._ext_notify_row.get_active(),
+                session_unplug_lock=self._ext_session_lock_row.get_active(),
+                poll_interval=int(self._ext_poll_row.get_value()),
+            )
+        )
+        self._last_settings_mtime = settings_mtime_ns()
+        if self._user_settings.poll_interval != old_poll:
+            self._restart_poll_timer()
+
+    def _poll_usb_status(self) -> bool:
+        # 1. Pick up shared preference changes made from the GNOME Extension
+        current_mtime = settings_mtime_ns()
+        if current_mtime != self._last_settings_mtime:
+            self._last_settings_mtime = current_mtime
+            old_poll = self._user_settings.poll_interval
+            self._user_settings = load_user_settings(sync_gsettings=False)
+            self._apply_theme_choice(self._user_settings.theme, persist=False)
+            self._render_user_settings()
+            if self._user_settings.poll_interval != old_poll:
+                self._restart_poll_timer()
+
+        # 2. Pick up USB status + external PAM/key edits made from the GNOME Extension
+        if self._snapshot is not None:
+            if not self._busy and not self._has_pending_changes():
+                latest = self._backend.get_snapshot()
+                sig = self._compute_sys_signature(latest)
+                if sig != self._last_sys_signature:
+                    self._snapshot = latest
+                    self._last_sys_signature = sig
+                    self._pending_mode = latest.active_mode
+                    self._pending_lock_on_unplug = latest.lock_on_unplug
+                    self._pending_services = {
+                        sid: st.enabled for sid, st in latest.services.items()
+                    }
+                    self._render_all(latest)
+                    return True
+                self._snapshot.flipper = latest.flipper
+                self._render_hero(latest.flipper)
+            else:
+                from .usb_monitor import detect_flipper
+
+                flipper = detect_flipper()
+                self._snapshot.flipper = flipper
+                self._render_hero(flipper)
         return True
 
     def _refresh_full(self) -> None:
         snap = self._backend.get_snapshot()
         self._snapshot = snap
+        self._last_sys_signature = self._compute_sys_signature(snap)
         self._pending_mode = snap.active_mode
         self._pending_lock_on_unplug = snap.lock_on_unplug
         self._pending_services = {
@@ -962,9 +1108,11 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             display.get_clipboard().set(cmd)
         self._show_toast("Emergency recovery command copied to clipboard.")
 
-    def _on_theme_selected(self, action: Gio.SimpleAction, param: GLib.Variant) -> None:
-        choice = param.get_string()
-        action.set_state(param)
+    def _apply_theme_choice(self, choice: str, persist: bool = True) -> None:
+        if choice not in ("system", "light", "dark"):
+            choice = "system"
+        if hasattr(self, "_theme_action"):
+            self._theme_action.set_state(GLib.Variant.new_string(choice))
         style_mgr = Adw.StyleManager.get_default()
         if choice == "light":
             style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
@@ -972,6 +1120,13 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         else:
             style_mgr.set_color_scheme(Adw.ColorScheme.DEFAULT)
+        if persist:
+            self._user_settings.theme = choice
+            self._user_settings = save_user_settings(self._user_settings)
+            self._last_settings_mtime = settings_mtime_ns()
+
+    def _on_theme_selected(self, _action: Gio.SimpleAction, param: GLib.Variant) -> None:
+        self._apply_theme_choice(param.get_string(), persist=True)
 
     def _on_about(self, *_args) -> None:
         about = Adw.AboutWindow(

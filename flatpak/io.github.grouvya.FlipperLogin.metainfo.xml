@@ -60,6 +60,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.0" date="2026-12-23">
+      <description>
+        <p>Upgraded the GNOME Shell 46-50 extension to full desktop app parity (mode switching, PAM service toggles, key registration/removal, live PAM testing, recovery tools) with real-time bidirectional settings synchronization between the app and extension.</p>
+      </description>
+    </release>
     <release version="1.1.2" date="2026-12-23">
       <description>
         <p>Completed Polkit systemd drop-in (PrivateNetwork=no, DevicePolicy=auto, /dev/urandom), added GNOME Shell Polkit empty-Enter prompt workaround, set authpending_file= for ProtectSystem=strict units, and expanded fix-polkit to refresh all active PAM and udev rules.</p>
