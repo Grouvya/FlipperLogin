@@ -1,0 +1,15 @@
+{
+  "uuid": "flipper-login@grouvya.github.io",
+  "name": "Flipper Login",
+  "description": "Top-bar indicator and quick controls for Flipper Login: live Flipper Zero USB/U2F status, PAM login mode readout, one-click lock screen, and debounced Lock on Unplug.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.flipper-login",
+  "url": "https://github.com/Grouvya/FlipperLogin",
+  "version-name": "1.1.0"
+}

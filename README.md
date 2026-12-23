@@ -117,6 +117,28 @@ flatpak-builder --user --install --force-clean build-dir flatpak/io.github.grouv
 
 ---
 
+## GNOME Shell Extension (GNOME 46–50)
+
+Flipper Login includes a companion **GNOME Shell top-bar extension** (`flipper-login@grouvya.github.io`) with:
+- Live top-bar Flipper Zero status indicator (Green **U2F Ready**, Orange **Open U2F**, Gray **Disconnected**)
+- Dropdown readout of active Ubuntu PAM mode, registered keys, and protected services
+- One-click **Lock Screen Now**, **Lock Screen on Unplug** toggle (debounced 3s, works directly in GNOME Shell), and **Open Flipper Login App** launcher
+- Native Libadwaita preferences dialog (status text toggle, notifications, hide when offline, poll interval)
+
+Install it locally:
+```bash
+./gnome-extension/install-extension.sh
+```
+
+Or pack an `.shell-extension.zip` bundle for GNOME Extensions (extensions.gnome.org):
+```bash
+./gnome-extension/pack-extension.sh
+```
+
+> **Wayland note:** After first install on GNOME Wayland, log out and back in once so GNOME Shell discovers the new extension, then enable it with `gnome-extensions enable flipper-login@grouvya.github.io`.
+
+---
+
 ## How to Use
 
 1. Launch **Flipper Login** from your Ubuntu application menu or run `flipper-login`.
@@ -163,6 +185,8 @@ FlipperLogin/
 │   ├── dialogs.py                # Registration wizard, Live PAM Test, PAM Inspector
 │   └── window.py                 # Main GTK4 + Libadwaita window
 ├── assets/                       # Vector SVG application icon
+├── flatpak/                      # Flatpak manifest & AppStream metainfo
+├── gnome-extension/              # Companion GNOME Shell 46–50 top-bar extension
 ├── screenshots/                  # App screenshots and Snap Store banner
 ├── scripts/                      # Local user installer & emergency recovery script
 ├── snap/                         # Snapcraft (core24 + gnome) recipe and GUI assets

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="flipper-login">
+  <schema id="org.gnome.shell.extensions.flipper-login" path="/org/gnome/shell/extensions/flipper-login/">
+    <key name="show-status-label" type="b">
+      <default>false</default>
+      <summary>Show status text in top bar</summary>
+      <description>Display a short Flipper Zero status label next to the top-bar icon.</description>
+    </key>
+    <key name="notify-on-change" type="b">
+      <default>true</default>
+      <summary>Notify on Flipper Zero status changes</summary>
+      <description>Show a desktop notification when your Flipper Zero connects, enters U2F mode, or disconnects.</description>
+    </key>
+    <key name="session-unplug-lock" type="b">
+      <default>false</default>
+      <summary>Lock GNOME session when Flipper Zero is unplugged</summary>
+      <description>Automatically lock the GNOME screen 2.5 seconds after unplugging your Flipper Zero (debounced so switching to U2F mode never false-locks).</description>
+    </key>
+    <key name="hide-when-disconnected" type="b">
+      <default>false</default>
+      <summary>Hide indicator when disconnected</summary>
+      <description>Hide the top-bar icon when no Flipper Zero is connected.</description>
+    </key>
+    <key name="poll-interval" type="i">
+      <default>2</default>
+      <range min="1" max="10"/>
+      <summary>USB polling interval (seconds)</summary>
+      <description>How often to inspect sysfs for Flipper Zero USB and U2F status.</description>
+    </key>
+  </schema>
+</schemalist>
