@@ -123,6 +123,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
         main_box.append(self._build_hero_card())
         main_box.append(self._build_prereq_banner())
+        main_box.append(self._build_polkit_fix_banner())
         main_box.append(self._build_keys_group())
         main_box.append(self._build_services_group())
         main_box.append(self._build_safety_group())
@@ -264,6 +265,39 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
 
         return self._prereq_box
 
+    def _build_polkit_fix_banner(self) -> Gtk.Widget:
+        self._polkit_fix_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        self._polkit_fix_box.add_css_class("prereq-banner")
+        self._polkit_fix_box.set_visible(False)
+
+        icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        icon.set_pixel_size(28)
+        self._polkit_fix_box.append(icon)
+
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        title = Gtk.Label(label="Polkit Needs USB HID Access", xalign=0)
+        title.add_css_class("heading")
+        desc = Gtk.Label(
+            label=(
+                "Ubuntu 26.04 sandboxes polkit-agent-helper (PrivateDevices=yes), blocking Flipper Zero U2F "
+                "in GUI admin dialogs. Run the fix command once in a terminal with sudo."
+            ),
+            xalign=0,
+            wrap=True,
+        )
+        desc.add_css_class("dim-label")
+        col.append(title)
+        col.append(desc)
+        self._polkit_fix_box.append(col)
+
+        copy_btn = Gtk.Button(label="Copy Fix Command", valign=Gtk.Align.CENTER)
+        copy_btn.add_css_class("suggested-action")
+        copy_btn.add_css_class("pill")
+        copy_btn.connect("clicked", self._on_copy_polkit_fix)
+        self._polkit_fix_box.append(copy_btn)
+
+        return self._polkit_fix_box
+
     def _build_keys_group(self) -> Gtk.Widget:
         self._keys_group = Adw.PreferencesGroup(
             title="1. Registered Flipper Zero Keys",
@@ -327,7 +361,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         # Auto-lock on Flipper unplug toggle
         self._unplug_lock_row = Adw.SwitchRow(
             title="Lock Screen on Unplug",
-            subtitle="Automatically locks Ubuntu 2.5s after unplugging your Flipper Zero.",
+            subtitle="Automatically locks Ubuntu 4.5s after unplugging your Flipper Zero.",
             use_markup=False,
         )
         self._unplug_lock_row.connect("notify::active", self._on_unplug_lock_toggled)
@@ -441,6 +475,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
         try:
             self._render_hero(snap.flipper)
             self._prereq_box.set_visible(not snap.prerequisites_ready)
+            self._polkit_fix_box.set_visible(snap.polkit_needs_fix)
 
             # Keys section
             for row in self._key_rows:
@@ -476,7 +511,7 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             self._unplug_lock_row.set_active(self._pending_lock_on_unplug)
             self._unplug_lock_row.set_sensitive(can_configure)
             self._unplug_lock_row.set_subtitle(
-                f"Automatically locks Ubuntu 2.5s after unplugging {snap.primary_device_name}."
+                f"Automatically locks Ubuntu 4.5s after unplugging {snap.primary_device_name}."
             )
 
             any_enabled = False
@@ -514,7 +549,16 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
             self._hero_card.add_css_class("flipper-hero-ready")
             self._hero_pill.add_css_class("status-pill-ready")
             self._hero_pill.set_text("U2F Ready")
-            self._hero_title.set_text(flipper.display_name)
+            friendly_name = (
+                flipper.display_name
+                if flipper.display_name and flipper.display_name != "U2F Token"
+                else (
+                    self._snapshot.primary_device_name
+                    if self._snapshot and self._snapshot.primary_device_name
+                    else "Flipper Zero"
+                )
+            )
+            self._hero_title.set_text(friendly_name)
             detail_parts = ["Connected in U2F Security Key mode"]
             if flipper.hidraw_path:
                 detail_parts.append(flipper.hidraw_path)
@@ -903,6 +947,13 @@ class FlipperLoginWindow(Adw.ApplicationWindow):
     def _on_inspect_pam(self, *_args) -> None:
         dlg = PamInspectorDialog(parent=self, backend=self._backend)
         dlg.present()
+
+    def _on_copy_polkit_fix(self, *_args) -> None:
+        cmd = self._backend.fix_polkit_command()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(cmd)
+        self._show_toast("Polkit fix command copied! Run it once in Terminal with sudo.")
 
     def _on_copy_recovery(self, *_args) -> None:
         cmd = self._backend.emergency_restore_command()

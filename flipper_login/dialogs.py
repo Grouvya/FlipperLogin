@@ -12,7 +12,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from . import AUTHFILE_PATH, BACKUP_DIR, UNPLUG_LOCK_UDEV_RULE_PATH
+from . import (
+    AUTHFILE_PATH,
+    BACKUP_DIR,
+    POLKIT_HELPER_DROPIN_PATH,
+    UNPLUG_LOCK_UDEV_RULE_PATH,
+)
 from .backend import FlipperLoginBackend
 from .pam_config import (
     PAM_SERVICES,
@@ -85,7 +90,10 @@ class RegisterKeyDialog(Adw.Window):
         self._label_row = Adw.EntryRow(title="Device Name")
         default_name = (
             initial_flipper.display_name
-            if initial_flipper.mode != DeviceMode.DISCONNECTED
+            if (
+                initial_flipper.mode != DeviceMode.DISCONNECTED
+                and initial_flipper.display_name != "U2F Token"
+            )
             else "My Flipper Zero"
         )
         self._label_row.set_text(default_name)
@@ -389,11 +397,12 @@ class PamInspectorDialog(Adw.Window):
 
         # Build diagnostic text
         lines = [
-            f"Authfile:      {AUTHFILE_PATH}",
-            f"Exists:        {'Yes' if Path(AUTHFILE_PATH).is_file() else 'No'}",
-            f"Unplug Lock:   {'ENABLED' if is_unplug_lock_enabled(Path(UNPLUG_LOCK_UDEV_RULE_PATH)) else 'disabled'}",
-            f"Backups:       {BACKUP_DIR}",
-            f"Recovery:      {backend.emergency_restore_command()}",
+            f"Authfile:       {AUTHFILE_PATH}",
+            f"Exists:         {'Yes' if Path(AUTHFILE_PATH).is_file() else 'No'}",
+            f"Unplug Lock:    {'ENABLED' if is_unplug_lock_enabled(Path(UNPLUG_LOCK_UDEV_RULE_PATH)) else 'disabled'}",
+            f"Polkit Drop-in: {'INSTALLED' if Path(POLKIT_HELPER_DROPIN_PATH).is_file() else 'not installed'}",
+            f"Backups:        {BACKUP_DIR}",
+            f"Recovery:       {backend.emergency_restore_command()}",
             "",
             "=== Managed PAM Services ===",
         ]

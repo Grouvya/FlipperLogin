@@ -39,6 +39,7 @@ from flipper_login.pam_config import (
     AuthMode,
     add_user_key,
     configure_pam_service,
+    configure_polkit_hidraw_dropin,
     configure_unplug_lock_rule,
     format_cue_prompt,
     get_primary_device_name,
@@ -69,6 +70,10 @@ def _validate_username(username: str) -> str:
 def _reload_udev() -> None:
     subprocess.run(["udevadm", "control", "--reload-rules"], check=False)
     subprocess.run(["udevadm", "trigger", "--subsystem-match=hidraw"], check=False)
+
+
+def _reload_systemd() -> None:
+    subprocess.run(["systemctl", "daemon-reload"], check=False)
 
 
 def cmd_install_deps(_args: argparse.Namespace) -> dict:
@@ -168,6 +173,7 @@ def cmd_remove_key(args: argparse.Namespace) -> dict:
     if removed and not remaining:
         auto_disabled = restore_all_pam_services()
         _reload_udev()
+        _reload_systemd()
     return {
         "ok": True,
         "removed": removed,
@@ -199,6 +205,11 @@ def cmd_apply_pam(args: argparse.Namespace) -> dict:
             any_enabled = True
         results[service_id] = serialize_service_state(state)
 
+    # Configure systemd drop-in for polkit-agent-helper@.service so pam_u2f can access /dev/hidraw*
+    polkit_enabled = bool(results.get("polkit-1", {}).get("enabled"))
+    polkit_dropin_active = configure_polkit_hidraw_dropin(enabled=polkit_enabled)
+    _reload_systemd()
+
     # Only allow unplug auto-lock when at least one PAM service is enabled
     want_unplug_lock = bool(args.lock_on_unplug) and any_enabled
     configure_unplug_lock_rule(enabled=want_unplug_lock, script_path=UNPLUG_LOCK_SCRIPT)
@@ -209,7 +220,25 @@ def cmd_apply_pam(args: argparse.Namespace) -> dict:
         "mode": mode.value,
         "device_name": device_name,
         "lock_on_unplug": want_unplug_lock,
+        "polkit_dropin": polkit_dropin_active,
         "services": results,
+    }
+
+
+def cmd_fix_polkit(_args: argparse.Namespace) -> dict:
+    """Install the polkit-agent-helper hidraw drop-in and reload systemd + udev."""
+    _require_root()
+    installed = configure_polkit_hidraw_dropin(enabled=True)
+    _reload_systemd()
+    _reload_udev()
+    return {
+        "ok": True,
+        "polkit_dropin": installed,
+        "message": (
+            "Installed polkit-agent-helper hidraw drop-in and reloaded systemd."
+            if installed
+            else "polkit-agent-helper@.service not present on this system."
+        ),
     }
 
 
@@ -217,6 +246,7 @@ def cmd_restore_all(_args: argparse.Namespace) -> dict:
     _require_root()
     restored = restore_all_pam_services()
     _reload_udev()
+    _reload_systemd()
     return {"ok": True, "restored": restored}
 
 
@@ -346,6 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pam.add_argument("--device-name", default="")
     p_pam.add_argument("--lock-on-unplug", action="store_true", default=False)
 
+    sub.add_parser("fix-polkit", help="Allow polkit-agent-helper@.service to access FIDO hidraw devices")
     sub.add_parser("restore-all", help="Remove Flipper Login from all PAM services")
 
     p_test = sub.add_parser("test-auth", help="Run a live cryptographic pam_u2f test")
@@ -364,6 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         "register-key": cmd_register_key,
         "remove-key": cmd_remove_key,
         "apply-pam": cmd_apply_pam,
+        "fix-polkit": cmd_fix_polkit,
         "restore-all": cmd_restore_all,
         "test-auth": cmd_test_auth,
     }

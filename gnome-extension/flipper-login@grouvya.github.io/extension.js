@@ -3,6 +3,7 @@
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
@@ -354,7 +355,8 @@ class FlipperIndicator extends PanelMenu.Button {
             'flipper-login_flipper-login.desktop',
         ];
         for (const desktopId of desktopIds) {
-            const appInfo = Gio.DesktopAppInfo.new(desktopId);
+            const DesktopAppInfo = GioUnix?.DesktopAppInfo ?? Gio.DesktopAppInfo;
+            const appInfo = DesktopAppInfo.new(desktopId);
             if (appInfo) {
                 try {
                     appInfo.launch([], null);

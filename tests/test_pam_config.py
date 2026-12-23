@@ -12,6 +12,7 @@ from flipper_login.pam_config import (
     add_user_key,
     apply_pam_block_to_content,
     configure_pam_service,
+    configure_polkit_hidraw_dropin,
     configure_unplug_lock_rule,
     format_u2f_keys,
     format_unplug_prompt,
@@ -21,6 +22,7 @@ from flipper_login.pam_config import (
     load_user_keys,
     parse_pamu2fcfg_output,
     parse_u2f_keys,
+    polkit_needs_hidraw_dropin,
     remove_user_key,
     restore_all_pam_services,
     sanitize_pam_label,
@@ -249,22 +251,46 @@ class TestPamConfig(unittest.TestCase):
             )
             self.assertTrue(st_polkit.enabled)
 
-            # Enable unplug auto-lock udev rule
+            # Enable unplug auto-lock udev rule (uses --collect, no fixed --unit collision)
             configure_unplug_lock_rule(
                 enabled=True,
                 script_path=Path("/usr/lib/flipper-login/flipper_login/unplug_lock.py"),
                 rule_path=unplug_rule,
             )
             self.assertTrue(is_unplug_lock_enabled(unplug_rule))
-            self.assertIn('ENV{PRODUCT}=="483/574[01]/*"', unplug_rule.read_text(encoding="utf-8"))
+            rule_text = unplug_rule.read_text(encoding="utf-8")
+            self.assertIn('ENV{PRODUCT}=="483/574[01]/*"', rule_text)
+            self.assertIn("--collect", rule_text)
+            self.assertNotIn("--unit=", rule_text)
 
-            # Restore all cleans PAM files AND removes unplug auto-lock rule
+            # Verify Polkit systemd hidraw drop-in lifecycle
+            polkit_unit = root / "polkit-agent-helper@.service"
+            polkit_unit.write_text("[Service]\nPrivateDevices=yes\n", encoding="utf-8")
+            polkit_dropin = root / "polkit-agent-helper@.service.d" / "flipper-login.conf"
+            self.assertTrue(
+                polkit_needs_hidraw_dropin(True, dropin_path=polkit_dropin, unit_path=polkit_unit)
+            )
+            self.assertTrue(
+                configure_polkit_hidraw_dropin(
+                    True, dropin_path=polkit_dropin, unit_path=polkit_unit
+                )
+            )
+            self.assertFalse(
+                polkit_needs_hidraw_dropin(True, dropin_path=polkit_dropin, unit_path=polkit_unit)
+            )
+            dropin_text = polkit_dropin.read_text(encoding="utf-8")
+            self.assertIn("PrivateDevices=no", dropin_text)
+            self.assertIn("DeviceAllow=char-hidraw rw", dropin_text)
+            self.assertIn("AF_NETLINK", dropin_text)
+
+            # Restore all cleans PAM files, unplug auto-lock rule, AND Polkit drop-in
             restored = restore_all_pam_services(
                 metadata_path=meta,
                 backup_dir=backups,
                 pam_etc_dir=etc_pam,
                 pam_vendor_dir=vendor_pam,
                 unplug_rule_path=unplug_rule,
+                polkit_dropin_path=polkit_dropin,
             )
             self.assertEqual(set(restored), {"gdm-password", "polkit-1"})
             self.assertEqual(
@@ -273,6 +299,7 @@ class TestPamConfig(unittest.TestCase):
             )
             self.assertFalse((etc_pam / "polkit-1").exists())
             self.assertFalse(is_unplug_lock_enabled(unplug_rule))
+            self.assertFalse(polkit_dropin.exists())
 
             st_polkit_after = inspect_service_state(
                 PAM_SERVICES_BY_ID["polkit-1"],

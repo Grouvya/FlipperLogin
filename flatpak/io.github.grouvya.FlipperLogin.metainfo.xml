@@ -60,6 +60,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.1.1" date="2026-12-23">
+      <description>
+        <p>Fixed Ubuntu 26.04 Polkit authentication (adds polkit-agent-helper systemd hidraw drop-in), fixed unplug-lock debounce/systemd-run collision, improved U2F device naming, and updated GNOME 50 extension to GioUnix.DesktopAppInfo.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-23">
       <description>
         <p>Added Standalone Flipper-Only mode (no password fallback), named Flipper Zero unplug prompt, and optional Lock Screen on Unplug.</p>

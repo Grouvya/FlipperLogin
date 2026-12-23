@@ -1,6 +1,6 @@
 name: flipper-login
 base: core24
-version: '1.1.0'
+version: '1.1.1'
 title: Flipper Login
 summary: Log in to Ubuntu with your Flipper Zero instead of typing a password
 description: |

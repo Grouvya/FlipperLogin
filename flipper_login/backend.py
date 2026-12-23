@@ -32,6 +32,7 @@ from .pam_config import (
     list_backups,
     load_user_keys,
     parse_pamu2fcfg_output,
+    polkit_needs_hidraw_dropin,
 )
 from .usb_monitor import FlipperStatus, detect_flipper
 
@@ -50,6 +51,7 @@ class SystemSnapshot:
     services: Dict[str, ServiceState]
     active_mode: AuthMode
     lock_on_unplug: bool
+    polkit_needs_fix: bool
     primary_device_name: str
     backups: List[dict]
 
@@ -117,6 +119,9 @@ class FlipperLoginBackend:
             services=services,
             active_mode=detected_mode or AuthMode.STANDALONE,
             lock_on_unplug=is_unplug_lock_enabled(Path(UNPLUG_LOCK_UDEV_RULE_PATH)),
+            polkit_needs_fix=polkit_needs_hidraw_dropin(
+                bool(services.get("polkit-1") and services["polkit-1"].enabled)
+            ),
             primary_device_name=primary_name,
             backups=list_backups(Path(BACKUP_DIR)),
         )
@@ -250,3 +255,6 @@ class FlipperLoginBackend:
 
     def emergency_restore_command(self) -> str:
         return f"sudo python3 {HELPER_SCRIPT} restore-all"
+
+    def fix_polkit_command(self) -> str:
+        return f"sudo python3 {HELPER_SCRIPT} fix-polkit"

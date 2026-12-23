@@ -24,6 +24,8 @@ from . import (
     METADATA_PATH,
     PAM_U2F_APPID,
     PAM_U2F_ORIGIN,
+    POLKIT_HELPER_DROPIN_PATH,
+    POLKIT_HELPER_UNIT_PATH,
     UDEV_RULE_PATH,
     UNPLUG_LOCK_UDEV_RULE_PATH,
 )
@@ -649,8 +651,9 @@ def restore_all_pam_services(
     pam_etc_dir: Optional[Path] = None,
     pam_vendor_dir: Optional[Path] = None,
     unplug_rule_path: Optional[Path] = Path(UNPLUG_LOCK_UDEV_RULE_PATH),
+    polkit_dropin_path: Optional[Path] = Path(POLKIT_HELPER_DROPIN_PATH),
 ) -> List[str]:
-    """Safely remove Flipper Login from all managed PAM services and remove unplug auto-lock."""
+    """Safely remove Flipper Login from all managed PAM services, unplug auto-lock, and Polkit drop-in."""
     restored: List[str] = []
     meta = _load_metadata(metadata_path)
     created_overrides: List[str] = list(meta.get("created_overrides", []))
@@ -694,6 +697,9 @@ def restore_all_pam_services(
     if unplug_rule_path and unplug_rule_path.is_file():
         unplug_rule_path.unlink(missing_ok=True)
 
+    if polkit_dropin_path:
+        configure_polkit_hidraw_dropin(enabled=False, dropin_path=polkit_dropin_path)
+
     if metadata_path.parent.exists():
         meta["created_overrides"] = created_overrides
         _atomic_write_text(metadata_path, json.dumps(meta, indent=2) + "\n", mode=0o644)
@@ -713,12 +719,64 @@ def install_udev_rule(rule_path: Path = Path(UDEV_RULE_PATH)) -> None:
 
 
 def unplug_lock_udev_rule_content(script_path: Path) -> str:
-    """Return a udev rule that locks Ubuntu sessions when Flipper Zero is unplugged."""
+    """Return a udev rule that locks Ubuntu sessions when Flipper Zero is unplugged.
+
+    Uses `--collect` without a fixed unit name so rapid USB mode-switch events
+    (0483:5740 <-> 0483:5741) never collide in systemd-run.
+    """
     return (
         "# Auto-lock Ubuntu sessions when Flipper Zero is unplugged (managed by Flipper Login)\n"
         f'ACTION=="remove", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ENV{{PRODUCT}}=="483/574[01]/*", '
-        f'RUN+="/usr/bin/systemd-run --no-block --unit=flipper-login-unplug-lock /usr/bin/python3 {script_path}"\n'
+        f'RUN+="/usr/bin/systemd-run --no-block --collect /usr/bin/python3 {script_path}"\n'
     )
+
+
+def polkit_hidraw_dropin_content() -> str:
+    """Systemd drop-in granting polkit-agent-helper@.service access to FIDO U2F hidraw devices.
+
+    On Ubuntu 26.04+ (polkit >= 126), socket-activated polkit-agent-helper@.service
+    sets PrivateDevices=yes, DevicePolicy=strict, and RestrictAddressFamilies=AF_UNIX,
+    which hides /dev/hidraw* from pam_u2f.so and breaks GUI admin authentication.
+    """
+    return (
+        "# Allow polkit-agent-helper to access FIDO U2F hidraw devices for pam_u2f (managed by Flipper Login)\n"
+        "[Service]\n"
+        "PrivateDevices=no\n"
+        "DeviceAllow=char-hidraw rw\n"
+        "RestrictAddressFamilies=AF_UNIX AF_NETLINK\n"
+    )
+
+
+def configure_polkit_hidraw_dropin(
+    enabled: bool,
+    dropin_path: Path = Path(POLKIT_HELPER_DROPIN_PATH),
+    unit_path: Path = Path(POLKIT_HELPER_UNIT_PATH),
+) -> bool:
+    """Install or remove the systemd drop-in for socket-activated polkit-agent-helper."""
+    if enabled:
+        if not unit_path.is_file():
+            return False
+        _atomic_write_text(dropin_path, polkit_hidraw_dropin_content(), mode=0o644)
+        return True
+
+    dropin_path.unlink(missing_ok=True)
+    try:
+        if dropin_path.parent.is_dir() and not any(dropin_path.parent.iterdir()):
+            dropin_path.parent.rmdir()
+    except OSError:
+        pass
+    return False
+
+
+def polkit_needs_hidraw_dropin(
+    polkit_enabled: bool,
+    dropin_path: Path = Path(POLKIT_HELPER_DROPIN_PATH),
+    unit_path: Path = Path(POLKIT_HELPER_UNIT_PATH),
+) -> bool:
+    """Return True if polkit-1 PAM is enabled on a systemd-sandboxed polkit without our drop-in."""
+    if not polkit_enabled or not unit_path.is_file():
+        return False
+    return not dropin_path.is_file()
 
 
 def configure_unplug_lock_rule(
