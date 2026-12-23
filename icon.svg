@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff9a1f"/>
+      <stop offset="100%" stop-color="#e86400"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ffe7cc"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <!-- Flipper-style body outline -->
+  <rect x="24" y="34" width="80" height="46" rx="11" fill="#1e1e24" opacity="0.92"/>
+  <!-- Flipper LCD screen -->
+  <rect x="32" y="42" width="44" height="30" rx="5" fill="#ff8c1a"/>
+  <!-- Shield / key emblem inside screen -->
+  <path d="M54 47 L63 50.5 V57.5 C63 62.5 59.2 66.2 54 68 C48.8 66.2 45 62.5 45 57.5 V50.5 Z" fill="#1e1e24"/>
+  <circle cx="54" cy="56" r="2.6" fill="#ff8c1a"/>
+  <rect x="52.9" y="57.5" width="2.2" height="5" rx="1" fill="#ff8c1a"/>
+  <!-- Flipper D-pad + OK button -->
+  <circle cx="90" cy="57" r="9.5" fill="url(#shield)" opacity="0.95"/>
+  <circle cx="90" cy="57" r="4.5" fill="#ff8200"/>
+  <!-- USB-C plug hint at bottom -->
+  <rect x="52" y="88" width="24" height="14" rx="5" fill="#1e1e24" opacity="0.88"/>
+  <rect x="58" y="93" width="12" height="4" rx="2" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Flipper Login
+Comment=Log in to Ubuntu using your Flipper Zero instead of a password
+Exec=flipper-login
+Icon=flipper-login
+Terminal=false
+Type=Application
+Categories=Settings;Security;System;
+Keywords=flipper;zero;u2f;fido;login;pam;passwordless;security;
+StartupWMClass=io.github.flipperlogin.App

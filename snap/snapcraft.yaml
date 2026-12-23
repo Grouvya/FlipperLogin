@@ -1,0 +1,71 @@
+name: flipper-login
+base: core24
+version: '1.0.0'
+title: Flipper Login
+summary: Log in to Ubuntu with your Flipper Zero instead of typing a password
+description: |
+  Flipper Login is a modern native GTK4 & Libadwaita desktop application for
+  setting up passwordless Ubuntu login using your Flipper Zero's built-in
+  FIDO U2F app and Linux PAM (pam_u2f).
+
+  Features:
+  - Live Flipper Zero USB & FIDO U2F HID detection (no custom firmware needed)
+  - Guided Flipper Zero U2F key registration wizard
+  - Passwordless (Flipper OR password fallback) and Two-Factor (2FA) modes
+  - Support for Desktop Login & Lock Screen (GDM), sudo, Polkit, and TTY
+  - Live cryptographic PAM authentication test before locking your screen
+  - Automatic PAM backups, lockout guardrails, and one-click recovery
+  - Native System, Light, and Dark Libadwaita themes
+
+  Note: Strict Snap confinement restricts direct writes to host /etc/pam.d.
+  For one-click host PAM configuration via pkexec, install the native Ubuntu
+  .deb package from https://github.com/Grouvya/FlipperLogin/releases.
+
+license: MIT
+source-code: https://github.com/Grouvya/FlipperLogin
+website: https://github.com/Grouvya/FlipperLogin
+issues: https://github.com/Grouvya/FlipperLogin/issues
+contact: https://github.com/Grouvya/FlipperLogin/issues
+donation: https://revolut.me/grouvya
+icon: snap/gui/flipper-login.png
+
+grade: stable
+confinement: strict
+
+platforms:
+  amd64:
+
+apps:
+  flipper-login:
+    command: bin/flipper-login
+    desktop: usr/share/applications/flipper-login.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - hardware-observe
+      - u2f-devices
+    environment:
+      PYTHONPATH: $SNAP/usr/lib/python3/dist-packages:$SNAP/lib/flipper-login:$PYTHONPATH
+
+parts:
+  flipper-login:
+    plugin: nil
+    source: .
+    stage-packages:
+      - python3-gi
+      - python3-gi-cairo
+      - pamu2fcfg
+    override-build: |
+      install -Dm755 flipper_login.py "$CRAFT_PART_INSTALL/lib/flipper-login/flipper_login.py"
+      mkdir -p "$CRAFT_PART_INSTALL/lib/flipper-login/flipper_login"
+      cp -r flipper_login/*.py "$CRAFT_PART_INSTALL/lib/flipper-login/flipper_login/"
+      install -Dm644 assets/flipper-login.svg "$CRAFT_PART_INSTALL/lib/flipper-login/assets/flipper-login.svg"
+      install -Dm644 snap/gui/flipper-login.desktop "$CRAFT_PART_INSTALL/usr/share/applications/flipper-login.desktop"
+      install -Dm644 snap/gui/flipper-login.png "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/256x256/apps/flipper-login.png"
+      install -Dm644 icon.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/flipper-login.svg"
+      mkdir -p "$CRAFT_PART_INSTALL/bin"
+      cat <<'EOF' > "$CRAFT_PART_INSTALL/bin/flipper-login"
+      #!/bin/sh
+      exec python3 "$SNAP/lib/flipper-login/flipper_login.py" "$@"
+      EOF
+      chmod 755 "$CRAFT_PART_INSTALL/bin/flipper-login"
