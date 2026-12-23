@@ -119,9 +119,16 @@ def sanitize_pam_label(label: str) -> str:
     return cleaned[:48] if cleaned else "Flipper Zero"
 
 
-def format_unplug_prompt(device_name: str) -> str:
-    """Build the interactive lock/login prompt asking the user to plug in their Flipper Zero."""
+def format_unplug_prompt(device_name: str, service_id: Optional[str] = None) -> str:
+    """Build the interactive lock/login prompt asking the user to plug in their Flipper Zero.
+
+    GNOME Shell's Polkit dialog (polkitAgent.js) ignores empty Enter submissions
+    (`if (response.length === 0) return;`), so for polkit-1 we instruct the user
+    to type any character before pressing Enter.
+    """
     safe = sanitize_pam_label(device_name)
+    if service_id == "polkit-1":
+        return f"Plug in {safe} (open Apps -> USB -> U2F), type any key and press Enter"
     return f"Plug in {safe} to unlock (open Apps -> USB -> U2F, then press Enter)"
 
 
@@ -249,8 +256,15 @@ def _load_metadata(metadata_path: Path) -> dict:
     return {"keys": {}, "created_overrides": []}
 
 
-def _atomic_write_text(path: Path, content: str, mode: int = 0o644) -> None:
+def _atomic_write_text(
+    path: Path, content: str, mode: int = 0o644, dir_mode: Optional[int] = None
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if dir_mode is not None:
+        try:
+            os.chmod(path.parent, dir_mode)
+        except OSError:
+            pass
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -289,7 +303,7 @@ def add_user_key(
     if token not in user_tokens:
         user_tokens.append(token)
 
-    _atomic_write_text(authfile_path, format_u2f_keys(existing), mode=0o644)
+    _atomic_write_text(authfile_path, format_u2f_keys(existing), mode=0o644, dir_mode=0o755)
 
     kid = compute_key_id(token)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -331,7 +345,7 @@ def remove_user_key(
     else:
         existing.pop(username, None)
 
-    _atomic_write_text(authfile_path, format_u2f_keys(existing), mode=0o644)
+    _atomic_write_text(authfile_path, format_u2f_keys(existing), mode=0o644, dir_mode=0o755)
 
     meta = _load_metadata(metadata_path)
     meta["keys"].pop(key_id, None)
@@ -345,24 +359,27 @@ def build_pam_u2f_block(
     origin: str = PAM_U2F_ORIGIN,
     appid: str = PAM_U2F_APPID,
     device_name: str = "Flipper Zero",
+    service_id: Optional[str] = None,
 ) -> str:
     """Build the managed PAM block to insert into a service file.
 
     Security notes:
       - `nouserok` returns PAM_SUCCESS in pam_u2f when a user is absent from authfile,
         so it is ONLY used in `required` (2FA) mode AFTER password verification.
+      - `authpending_file=` disables writing to /run/user/$UID/pam-u2f-authpending,
+        avoiding permission issues inside ProtectSystem=strict systemd units (Polkit).
       - In `standalone` mode:
           Line 1 unlocks immediately if the Flipper Zero is already plugged in (U2F open).
-          Line 2 prompts `Plug in <device_name> to unlock ...` if unplugged, and uses
-          `default=die` so PAM NEVER falls back to `@include common-auth` (password) for
-          registered users, while `user_unknown=ignore` keeps unregistered users unaffected.
+          Line 2 prompts `Plug in <device_name> ...` if unplugged, and uses `default=die`
+          so PAM NEVER falls back to `@include common-auth` (password) for registered users.
     """
     cue_text = format_cue_prompt(device_name)
-    unplug_text = format_unplug_prompt(device_name)
+    unplug_text = format_unplug_prompt(device_name, service_id=service_id)
     common_args = (
         f"authfile={authfile_path} "
         f"origin={origin} "
         f"appid={appid} "
+        f"authpending_file= "
         f"cue [cue_prompt={cue_text}]"
     )
 
@@ -446,6 +463,7 @@ def apply_pam_block_to_content(
     mode: AuthMode = AuthMode.STANDALONE,
     authfile_path: str = AUTHFILE_PATH,
     device_name: str = "Flipper Zero",
+    service_id: Optional[str] = None,
 ) -> str:
     """Pure transformation: insert, update, or remove the flipper-login PAM block.
 
@@ -462,6 +480,7 @@ def apply_pam_block_to_content(
             mode=mode,
             authfile_path=authfile_path,
             device_name=device_name,
+            service_id=service_id,
         )
         + "\n"
     )
@@ -625,6 +644,7 @@ def configure_pam_service(
         mode=mode,
         authfile_path=str(authfile_path),
         device_name=resolved_name,
+        service_id=service_id,
     )
 
     if (
@@ -735,13 +755,19 @@ def polkit_hidraw_dropin_content() -> str:
     """Systemd drop-in granting polkit-agent-helper@.service access to FIDO U2F hidraw devices.
 
     On Ubuntu 26.04+ (polkit >= 126), socket-activated polkit-agent-helper@.service
-    sets PrivateDevices=yes, DevicePolicy=strict, and RestrictAddressFamilies=AF_UNIX,
-    which hides /dev/hidraw* from pam_u2f.so and breaks GUI admin authentication.
+    sets PrivateDevices=yes, PrivateNetwork=yes, DevicePolicy=strict, DeviceAllow=/dev/null rw,
+    and RestrictAddressFamilies=AF_UNIX — hiding /dev/hidraw*, /dev/urandom, and udev netlink
+    from libfido2 / pam_u2f.so.
     """
     return (
         "# Allow polkit-agent-helper to access FIDO U2F hidraw devices for pam_u2f (managed by Flipper Login)\n"
         "[Service]\n"
         "PrivateDevices=no\n"
+        "PrivateNetwork=no\n"
+        "DevicePolicy=auto\n"
+        "DeviceAllow=\n"
+        "DeviceAllow=/dev/null rw\n"
+        "DeviceAllow=/dev/urandom r\n"
         "DeviceAllow=char-hidraw rw\n"
         "RestrictAddressFamilies=AF_UNIX AF_NETLINK\n"
     )
@@ -756,7 +782,7 @@ def configure_polkit_hidraw_dropin(
     if enabled:
         if not unit_path.is_file():
             return False
-        _atomic_write_text(dropin_path, polkit_hidraw_dropin_content(), mode=0o644)
+        _atomic_write_text(dropin_path, polkit_hidraw_dropin_content(), mode=0o644, dir_mode=0o755)
         return True
 
     dropin_path.unlink(missing_ok=True)
@@ -773,10 +799,23 @@ def polkit_needs_hidraw_dropin(
     dropin_path: Path = Path(POLKIT_HELPER_DROPIN_PATH),
     unit_path: Path = Path(POLKIT_HELPER_UNIT_PATH),
 ) -> bool:
-    """Return True if polkit-1 PAM is enabled on a systemd-sandboxed polkit without our drop-in."""
+    """Return True if polkit-1 PAM is enabled without an up-to-date hidraw drop-in."""
     if not polkit_enabled or not unit_path.is_file():
         return False
-    return not dropin_path.is_file()
+    if not dropin_path.is_file():
+        return True
+    try:
+        text = dropin_path.read_text(encoding="utf-8")
+    except OSError:
+        return True
+    required_directives = (
+        "PrivateDevices=no",
+        "PrivateNetwork=no",
+        "DevicePolicy=auto",
+        "DeviceAllow=/dev/urandom r",
+        "DeviceAllow=char-hidraw rw",
+    )
+    return not all(d in text for d in required_directives)
 
 
 def configure_unplug_lock_rule(

@@ -35,6 +35,7 @@ from flipper_login import (
     PAM_U2F_ORIGIN,
 )
 from flipper_login.pam_config import (
+    PAM_SERVICES,
     PAM_SERVICES_BY_ID,
     AuthMode,
     add_user_key,
@@ -43,7 +44,9 @@ from flipper_login.pam_config import (
     configure_unplug_lock_rule,
     format_cue_prompt,
     get_primary_device_name,
+    inspect_service_state,
     install_udev_rule,
+    is_unplug_lock_enabled,
     load_user_keys,
     parse_pamu2fcfg_output,
     remove_user_key,
@@ -226,18 +229,47 @@ def cmd_apply_pam(args: argparse.Namespace) -> dict:
 
 
 def cmd_fix_polkit(_args: argparse.Namespace) -> dict:
-    """Install the polkit-agent-helper hidraw drop-in and reload systemd + udev."""
+    """Install/refresh the polkit hidraw drop-in, fix /etc/flipper-login perms, and refresh active rules."""
     _require_root()
+    config_dir = Path(AUTHFILE_PATH).parent
+    if config_dir.is_dir():
+        os.chmod(config_dir, 0o755)
+    if Path(AUTHFILE_PATH).is_file():
+        os.chmod(AUTHFILE_PATH, 0o644)
+
     installed = configure_polkit_hidraw_dropin(enabled=True)
+
+    # Refresh any already-enabled PAM services (e.g. polkit-1 prompt & authpending_file=)
+    refreshed: list[str] = []
+    device_name = get_primary_device_name()
+    for spec in PAM_SERVICES:
+        st = inspect_service_state(spec)
+        if st.enabled and st.mode:
+            configure_pam_service(
+                service_id=spec.service_id,
+                enabled=True,
+                mode=st.mode,
+                device_name=device_name,
+            )
+            refreshed.append(spec.service_id)
+
+    # Refresh unplug-lock udev rule to latest `--collect` syntax if currently enabled
+    unplug_refreshed = False
+    if is_unplug_lock_enabled():
+        configure_unplug_lock_rule(enabled=True, script_path=UNPLUG_LOCK_SCRIPT)
+        unplug_refreshed = True
+
     _reload_systemd()
     _reload_udev()
     return {
         "ok": True,
         "polkit_dropin": installed,
+        "refreshed_services": refreshed,
+        "unplug_rule_refreshed": unplug_refreshed,
         "message": (
-            "Installed polkit-agent-helper hidraw drop-in and reloaded systemd."
+            "Updated polkit-agent-helper drop-in, refreshed active PAM/udev rules, and reloaded systemd."
             if installed
-            else "polkit-agent-helper@.service not present on this system."
+            else "Refreshed active PAM/udev rules (polkit-agent-helper@.service not present)."
         ),
     }
 

@@ -127,10 +127,21 @@ class TestPamConfig(unittest.TestCase):
         self.assertNotIn("nouserok", line2)
         # Line 1: instant unlock if plugged in, ignore on missing/unknown
         self.assertIn("[success=done user_unknown=ignore default=ignore]", line1)
+        self.assertIn("authpending_file=", line1)
         self.assertIn("Press OK on Flipper Ofinilet...", line1)
         # Line 2: interactive prompt naming the Flipper + default=die (no password fallback!)
         self.assertIn("[success=done user_unknown=ignore default=die]", line2)
         self.assertIn("interactive [prompt=Plug in Flipper Ofinilet to unlock", line2)
+
+        # Polkit-specific prompt tells user to type any key before Enter (GNOME Shell polkitAgent.js quirk)
+        polkit_updated = apply_pam_block_to_content(
+            SAMPLE_POLKIT_VENDOR,
+            enabled=True,
+            mode=AuthMode.STANDALONE,
+            device_name="Flipper Ofinilet",
+            service_id="polkit-1",
+        )
+        self.assertIn("type any key and press Enter", polkit_updated)
 
         self.assertEqual(inspect_pam_content(updated), (True, AuthMode.STANDALONE))
 
@@ -263,10 +274,16 @@ class TestPamConfig(unittest.TestCase):
             self.assertIn("--collect", rule_text)
             self.assertNotIn("--unit=", rule_text)
 
-            # Verify Polkit systemd hidraw drop-in lifecycle
+            # Verify Polkit systemd hidraw drop-in lifecycle (including outdated drop-in detection!)
             polkit_unit = root / "polkit-agent-helper@.service"
             polkit_unit.write_text("[Service]\nPrivateDevices=yes\n", encoding="utf-8")
             polkit_dropin = root / "polkit-agent-helper@.service.d" / "flipper-login.conf"
+            self.assertTrue(
+                polkit_needs_hidraw_dropin(True, dropin_path=polkit_dropin, unit_path=polkit_unit)
+            )
+            # Outdated v1.1.1 drop-in (missing PrivateNetwork=no / DevicePolicy=auto / urandom) must flag True!
+            polkit_dropin.parent.mkdir(parents=True, exist_ok=True)
+            polkit_dropin.write_text("[Service]\nPrivateDevices=no\n", encoding="utf-8")
             self.assertTrue(
                 polkit_needs_hidraw_dropin(True, dropin_path=polkit_dropin, unit_path=polkit_unit)
             )
@@ -280,6 +297,9 @@ class TestPamConfig(unittest.TestCase):
             )
             dropin_text = polkit_dropin.read_text(encoding="utf-8")
             self.assertIn("PrivateDevices=no", dropin_text)
+            self.assertIn("PrivateNetwork=no", dropin_text)
+            self.assertIn("DevicePolicy=auto", dropin_text)
+            self.assertIn("DeviceAllow=/dev/urandom r", dropin_text)
             self.assertIn("DeviceAllow=char-hidraw rw", dropin_text)
             self.assertIn("AF_NETLINK", dropin_text)
 

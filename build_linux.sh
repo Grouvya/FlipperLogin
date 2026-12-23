@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="flipper-login"
-VERSION="1.1.1"
+VERSION="1.1.2"
 APP_DIR="AppDir"
 DEB_DIR="$(mktemp -d /tmp/${APP_NAME}-deb.XXXXXX)"
 trap 'rm -rf "${DEB_DIR}"' EXIT
